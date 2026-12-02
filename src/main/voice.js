@@ -7,7 +7,8 @@ const { spawn } = require('node:child_process');
  * The script below is fixed text; nothing the user says is ever put into it. It is passed to
  * PowerShell encoded, so no script file or execution-policy change is needed.
  */
-const SCRIPT = `
+/** The fixed recognition script. `wait` is how long to wait for speech to begin (a constant, never user input). */
+const script = (wait) => `
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Speech
@@ -17,12 +18,16 @@ try {
   $engine.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
   $engine.EndSilenceTimeout = [TimeSpan]::FromSeconds(1.0)
   $engine.EndSilenceTimeoutAmbiguous = [TimeSpan]::FromSeconds(1.2)
-  $result = $engine.Recognize([TimeSpan]::FromSeconds(8))
+  $result = $engine.Recognize([TimeSpan]::FromSeconds(${wait}))
   if ($result -ne $null) { [Console]::Out.Write($result.Text) }
 } finally {
   $engine.Dispose()
 }
 `;
+
+/** Pressing Talk waits up to 8 seconds for speech; a follow-up after a reply waits 6. */
+const SCRIPT = script(8);
+const FOLLOW_UP_SCRIPT = script(6);
 
 class VoiceInput {
   constructor() {
@@ -34,13 +39,13 @@ class VoiceInput {
   }
 
   /** Listens once and resolves with the words heard (empty if nothing was said). Rejects with a readable message. */
-  listen() {
+  listen({ followUp = false } = {}) {
     if (!this.available) {
       return Promise.reject(new Error('Voice input needs Windows. You can type instead.'));
     }
     this.cancel();
     return new Promise((resolve, reject) => {
-      const encoded = Buffer.from(SCRIPT, 'utf16le').toString('base64');
+      const encoded = Buffer.from(followUp ? FOLLOW_UP_SCRIPT : SCRIPT, 'utf16le').toString('base64');
       const child = spawn(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
@@ -83,4 +88,4 @@ function friendly(stderr) {
   return 'Windows speech recognition failed. You can type instead.';
 }
 
-module.exports = { VoiceInput, SCRIPT, friendly };
+module.exports = { VoiceInput, SCRIPT, FOLLOW_UP_SCRIPT, friendly };

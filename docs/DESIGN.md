@@ -8,13 +8,23 @@ src/core/       Pure logic, no Electron. Tested with node:test.
   matcher.js      Finds an installed app from what was said
   sites.js        Plain https links only; searches are always percent-encoded
   math.js         A small calculator. Never uses eval.
+src/core/       (also) durations.js, clock.js, timers.js, files.js, system.js, routines.js: the
+                rules for timers and alarms, files, system controls and routines, ported from the Mac version
 src/main/       The Electron main process
   main.js         Window, global shortcut, wiring
   ipc.js          The only three things the page can ask for: ask, listen, info
   preload.js      Exposes exactly those to the page (contextBridge)
   apps.js         Lists Start Menu shortcuts plus a fixed list of built-in Windows apps
-  voice.js        Windows speech recognition through a fixed, encoded PowerShell script
-src/renderer/   The page: reactor.js (canvas), app.js (conversation), styles.css
+  voice.js        Windows speech recognition through a fixed, encoded PowerShell script (8 s to start
+                  speaking; 6 s for a follow-up)
+  store.js        Settings, timers and routines in a JSON file in the app's data folder
+  timerStore.js   Waits for timers (long waits split, rechecked on wake), remembers them
+  fileFolder.js   The one folder files may be opened from, scanned and checked again on opening
+  systemControl.js Windows settings: registry, WMI, Core Audio, LockWorkStation; fixed scripts, checked
+                  numbers passed as environment variables only
+  badge.js        The floating badge window shown while STARK works in the background
+src/renderer/   The page: reactor.js (flat), 3d/reactor3d.js (the 3D scene, built from the Mac project's
+                Reactor3D/), app.js (conversation, control panel), badge.html
 test/           Unit tests (npm test)
 smoke/          Launches the real window with a fake computer behind it (npm run smoke)
 scripts/        make-icon.js draws the icon with the reactor

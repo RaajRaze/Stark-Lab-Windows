@@ -18,7 +18,8 @@
       </header>
 
       <div class="reactor-wrap">
-        <canvas id="reactor" width="640" height="640" aria-hidden="true"></canvas>
+        <canvas id="reactor2d" width="640" height="640" aria-hidden="true"></canvas>
+        <canvas id="reactor" class="reactor3d" aria-label="3D reactor" hidden></canvas>
       </div>
 
       <div class="status" aria-live="polite">
@@ -31,22 +32,80 @@
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V22h2v-3.08A7 7 0 0 0 19 12h-2Z"/></svg>
           <span id="talk-label">TALK</span>
         </button>
-        <label class="switch" title="Speak replies aloud">
-          <input type="checkbox" id="speak" checked>
-          <span class="switch-track"></span>
-          <span>Speak replies</span>
-        </label>
       </div>
       <p class="hint" id="hint"></p>
     </section>
 
-    <aside class="panel" aria-label="Conversation">
-      <div class="panel-title">CONVERSATION</div>
-      <ol class="log" id="log" aria-live="polite"></ol>
-      <form class="composer" id="composer" autocomplete="off">
-        <input id="input" type="text" placeholder="Type a command, e.g. open Notepad" maxlength="500" aria-label="Message">
-        <button class="hud-button" type="submit">SEND</button>
-      </form>
+    <aside class="panel" aria-label="Conversation and controls">
+      <div class="tabs" role="tablist">
+        <button class="tab active" id="tab-conversation" role="tab" aria-selected="true" type="button">CONVERSATION</button>
+        <button class="tab" id="tab-control" role="tab" aria-selected="false" type="button">CONTROL</button>
+      </div>
+      <section class="view" id="view-conversation">
+        <ol class="log" id="log" aria-live="polite"></ol>
+        <form class="composer" id="composer" autocomplete="off">
+          <input id="input" type="text" placeholder="Type a command, e.g. open Notepad" maxlength="500" aria-label="Message">
+          <button class="hud-button" type="submit">SEND</button>
+        </form>
+      </section>
+      <section class="view control" id="view-control" hidden>
+        <div class="group">
+          <h3>VOICE</h3>
+          <label class="switch"><input type="checkbox" id="speak"><span class="switch-track"></span><span>Speak replies</span></label>
+          <label class="switch"><input type="checkbox" id="follow-up"><span class="switch-track"></span><span>Keep listening after a reply</span></label>
+          <p class="note">After you ask by voice and STARK asks something back, it listens for about 6 seconds so you can answer without pressing Talk.</p>
+          <label class="field">Voice <select id="voice"></select></label>
+          <label class="field">Speed <input type="range" id="rate" min="0.5" max="1.5" step="0.05"></label>
+          <label class="field">Pitch <input type="range" id="pitch" min="0.5" max="1.5" step="0.05"></label>
+          <div class="row">
+            <button class="hud-button small" id="voice-test" type="button">TEST</button>
+            <button class="hud-button small" id="voice-calm" type="button">CALM BRITISH</button>
+            <button class="hud-button small" id="voice-reset" type="button">RESET</button>
+          </div>
+        </div>
+        <div class="group">
+          <h3>DISPLAY</h3>
+          <label class="switch"><input type="checkbox" id="use-3d"><span class="switch-track"></span><span>3D reactor</span></label>
+          <p class="note" id="note-3d">Drag the 3D reactor to turn it.</p>
+        </div>
+        <div class="group">
+          <h3>STARTUP</h3>
+          <label class="switch"><input type="checkbox" id="open-at-login"><span class="switch-track"></span><span>Open STARK when I sign in</span></label>
+          <p class="note">It starts quietly in the system tray. Ctrl+Alt+Space talks from any app. Closing the window leaves it running; quit from its tray icon.</p>
+        </div>
+        <div class="group">
+          <h3>TIMERS AND ALARMS</h3>
+          <button class="hud-button small" id="stop-ringing" type="button" hidden>STOP RINGING</button>
+          <ul class="items" id="timer-list"></ul>
+          <p class="note" id="timer-note">None running. Say “set a timer for 10 minutes” or “wake me up at 7 am”.</p>
+        </div>
+        <div class="group">
+          <h3>FILES</h3>
+          <label class="switch"><input type="checkbox" id="files-on"><span class="switch-track"></span><span>Open files from one folder</span></label>
+          <p class="note" id="files-folder">No folder chosen yet.</p>
+          <div class="row">
+            <button class="hud-button small" id="files-choose" type="button">CHOOSE FOLDER</button>
+            <button class="hud-button small" id="files-remove" type="button">REMOVE</button>
+          </div>
+          <p class="note">Say “open file budget”. Only plain files inside this folder are opened, never programs, scripts or shortcuts.</p>
+        </div>
+        <div class="group">
+          <h3>ROUTINES</h3>
+          <ul class="items" id="routine-list"></ul>
+          <button class="hud-button small" id="routine-new" type="button">NEW ROUTINE</button>
+          <form class="editor" id="routine-editor" hidden>
+            <label class="field">Name <input type="text" id="routine-name" maxlength="40" placeholder="Study mode"></label>
+            <label class="field stack">Commands, one per line
+              <textarea id="routine-steps" rows="4" placeholder="set volume to 30&#10;open Notepad"></textarea></label>
+            <ul class="problems" id="routine-problems"></ul>
+            <div class="row">
+              <button class="hud-button small" type="submit">SAVE</button>
+              <button class="hud-button small" id="routine-cancel" type="button">CANCEL</button>
+            </div>
+          </form>
+          <p class="note">Say the routine's name, or “run” and its name, to run every command in order.</p>
+        </div>
+      </section>
     </aside>
   </main>
   <script src="reactor.js"></script>

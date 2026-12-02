@@ -96,7 +96,7 @@ test('voice input says clearly that it needs Windows when run elsewhere', async 
 
 test('the bridge answers asks, listens and info, and survives a failing engine', async () => {
   const handlers = new Map();
-  const ipcMain = { handle: (name, fn) => handlers.set(name, fn) };
+  const ipcMain = { handle: (name, fn) => handlers.set(name, fn), on: (name, fn) => handlers.set(name, fn) };
   const engine = { reply: async (text) => { if (text === 'boom') throw new Error('broken'); return { text: `ok ${text}` }; } };
   const voice = { available: true, listen: async () => 'hello', cancel() {} };
   registerIpc({ ipcMain, engine, voice, info: () => ({ platform: 'test' }) });

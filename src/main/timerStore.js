@@ -68,7 +68,8 @@ class TimerStore {
     this.store.set('timers', this.list().filter((item) => item.id !== id));
     this.ringing.push(timer);
     // Stop counting it as ringing after a while, in case nobody is there.
-    setTimeout(() => { this.ringing = this.ringing.filter((item) => item.id !== id); }, 90_000);
+    const quiet = setTimeout(() => { this.ringing = this.ringing.filter((item) => item.id !== id); }, 90_000);
+    quiet.unref?.(); // Housekeeping only: it must never keep the app running by itself.
     this.onFire(timer, this.now() - new Date(timer.fireDate).getTime());
   }
 }

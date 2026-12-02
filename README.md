@@ -24,30 +24,60 @@ certificate costs money), not because anything is wrong. Click **More info**, th
 ## Using it
 
 Type in the box on the right and press Enter, or click **TALK** (or press **Ctrl+L**) and speak.
-**Ctrl+Alt+Space** brings STARK forward from any app and starts listening. **Esc** stops it.
+**Ctrl+Alt+Space** listens from any app without bringing STARK forward; a small badge at the top of the
+screen shows LISTENING, THINKING and then the reply (click a long reply to open STARK). **Esc** stops.
 
 | Say or type | What happens |
 |---|---|
-| "open Notepad", "launch Chrome" | Opens an app from your Start Menu |
-| "open Settings", "open Calculator" | Opens built-in Windows apps |
+| "open Notepad", "launch Chrome", "open Settings" | Opens an app from your Start Menu, or a built-in Windows app |
 | "go to youtube.com", "open Netflix" | Opens the website in your browser |
-| "search for black holes" | Searches the web |
-| "search YouTube for lo-fi beats" | Searches YouTube |
+| "search for black holes", "search YouTube for lo-fi" | Searches the web or YouTube |
 | "directions to Heathrow airport" | Shows it on Google Maps |
-| "what time is it", "what's the date" | Tells you |
-| "what is 12 times 7" | Does the sum |
-| "tell me a joke", "help" | Does what it says |
+| "set a timer for 10 minutes", "set a 5 minute timer for pasta" | A timer, up to 24 hours |
+| "wake me up at 7 am", "set an alarm for 6:30 tomorrow" | An alarm. With no am or pm, the next time that clock reading comes round |
+| "how long is left", "cancel the pasta timer", "stop" | Checks, cancels or silences them |
+| "open file budget" | Opens a file from the one folder you chose (see below) |
+| "turn on dark mode", "light mode" | Switches Windows's colours |
+| "set the brightness to 60 percent", "dimmer" | A laptop's built-in screen (never below 5 percent) |
+| "set volume to 30", "louder", "mute" | The speaker volume |
+| "turn on do not disturb" | Pauses notifications from apps |
+| "lock the screen", "turn off the screen" | Locks the PC, or sleeps the display |
+| "take a screenshot" | Saves a picture of the screen on your Desktop |
+| "what's my battery" | Percentage, charging, time left |
+| "Study mode" (a routine's name) | Runs your routine: several commands in a row |
+| "what time is it", "what is 12 times 7", "tell me a joke", "help" | Does what it says |
 
-If you name an app that's installed more than once (say, "open Microsoft"), STARK lists the matches and
-opens nothing, so say more of the name.
+If more than one app, file or timer fits what you said, STARK lists them and does nothing, so say more of the
+name. It never shuts down, restarts, signs out or puts the PC to sleep.
 
-## What it can't do
+## The control panel
 
-- **It doesn't answer general questions** ("why is the sky blue?"). Those need an AI model, and this
-  version has none; it says so rather than guess.
-- It only opens apps from your Start Menu and a fixed list of Windows apps. It never opens Command
-  Prompt or PowerShell, and it can't open files or folders.
-- It doesn't send messages, delete anything, or change settings.
+Click **CONTROL** next to the conversation:
+
+- **Voice:** speak replies on or off, **keep listening after a reply** (after a spoken question that STARK
+  answers with a question, it listens again for about 6 seconds), the voice, speed and pitch, **TEST**,
+  **CALM BRITISH** (a measured, slightly lower British voice) and **RESET**.
+- **Display:** the **3D reactor** (on by default; drag it to turn it) or the flat one.
+- **Startup:** open STARK when you sign in. It starts quietly in the system tray. Closing the window leaves
+  it running so timers and the shortcut keep working; quit from the tray icon.
+- **Timers and alarms:** what's running, with a CANCEL button each. When one goes off, STARK chimes, says
+  so (after it finishes anything it's saying) and shows a Windows notification.
+- **Files:** choose the one folder STARK may open files from. It opens only plain files inside it, never
+  programs, scripts (including .js and .vbs), installers, shortcuts or disk images, and never follows a link
+  out of it. Small typos are forgiven.
+- **Routines:** a name and a list of commands, one per line, run in order when you say the name. STARK
+  checks a routine before saving it (the name can't clash with a command, every step must be one it knows).
+
+## What only the Mac version has
+
+These depend on things Windows doesn't have:
+
+- **Answers to general questions.** The Mac version uses Apple's built-in on-device AI. Windows has no
+  equivalent that works on every PC, so this version says it can't answer rather than guess.
+- **Apple Music, Notes and Reminders**, playing a song by name, and choosing a Netflix profile (it uses
+  macOS's Accessibility features).
+- **Running Apple Shortcuts** (Do Not Disturb here uses Windows's own notification switch instead).
+- **Clap twice to bring STARK back.**
 
 ## Voice
 
@@ -68,9 +98,11 @@ can only send a message to the app, and the app decides what to do with it.
 ## Honest status
 
 This was built and tested on a Mac. The assistant's logic, the interface and the packaging are tested
-there (26 automated tests plus a check that runs the real app window). The parts that only run on
-Windows, which are scanning your Start Menu, listening through Windows speech recognition, and the
-installer, **have not yet been run on a Windows PC by the author**. If something doesn't work, please
+there (52 automated tests, plus a check that runs the real app window with real timers, a real files
+folder and the floating badge: 32 checks). The parts that only run on
+Windows, which are scanning your Start Menu, listening through Windows speech recognition, the system
+controls (dark mode, brightness, volume, notifications, lock, display sleep, battery), the tray, opening at
+sign-in and the installer, **have not yet been run on a Windows PC by the author**. If something doesn't work, please
 open an issue and say what you typed and what happened.
 
 ## Build it yourself

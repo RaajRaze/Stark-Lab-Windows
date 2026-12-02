@@ -39,6 +39,8 @@
     pulse(strength = 1) { this.pulseEnergy = Math.min(1.4, this.pulseEnergy + 0.55 * strength); }
     setLevel(level) { this.level = level; }
 
+    stop() { this.running = false; }
+
     start() {
       if (this.running) return;
       this.running = true;
