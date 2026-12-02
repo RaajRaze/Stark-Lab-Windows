@@ -98,4 +98,26 @@ function describeBattery({ percent, state, minutes }, duration) {
   }
 }
 
-module.exports = { parse, describeBattery, LOWEST_BRIGHTNESS, STEP, PHRASES };
+/**
+ * Windows reports the battery through WMI (Win32_Battery) as JSON. Returns { percent, state, minutes }
+ * or null when there is no battery (a desktop PC) or the text isn't understood.
+ * BatteryStatus: 1 discharging, 2 on mains, 3 fully charged, 6-9 charging. EstimatedRunTime 71582788 means "unknown".
+ */
+function parseWindowsBattery(text) {
+  let data;
+  try { data = JSON.parse(String(text).trim() || 'null'); } catch { return null; }
+  if (Array.isArray(data)) [data] = data;
+  if (!data || typeof data !== 'object') return null;
+  const percent = Number(data.EstimatedChargeRemaining);
+  if (!Number.isFinite(percent)) return null;
+  const code = Number(data.BatteryStatus);
+  let state = 'pluggedIn';
+  if (code === 1) state = 'discharging';
+  else if (code === 3) state = 'charged';
+  else if ([6, 7, 8, 9].includes(code)) state = 'charging';
+  const runTime = Number(data.EstimatedRunTime);
+  const minutes = state === 'discharging' && Number.isFinite(runTime) && runTime > 0 && runTime < 71582788 ? runTime : 0;
+  return { percent: Math.max(0, Math.min(100, Math.round(percent))), state, minutes };
+}
+
+module.exports = { parse, describeBattery, parseWindowsBattery, LOWEST_BRIGHTNESS, STEP, PHRASES };
