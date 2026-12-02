@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; background: #020409; }
+  #box { width: 512px; height: 512px; position: relative;
+         background: radial-gradient(circle at 50% 50%, #0a1e3c 0%, #020409 70%); }
+  canvas { position: absolute; left: 0; top: 0; }
+</style>
+<div id="box"><canvas id="c" width="512" height="512"></canvas></div>
+<script src="../src/renderer/reactor.js"></script>
+<script>
+  const reactor = new Reactor(document.getElementById('c'));
+  reactor.setMood('listening');
+  reactor.start();
+</script>

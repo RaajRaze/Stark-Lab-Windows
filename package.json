@@ -1,0 +1,61 @@
+{
+  "name": "stark-lab-windows",
+  "productName": "STARK LAB",
+  "version": "0.1.0",
+  "description": "STARK LAB for Windows: a JARVIS-style voice assistant interface that opens apps and websites.",
+  "main": "src/main/main.js",
+  "private": true,
+  "license": "MIT",
+  "author": "STARK LAB",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/",
+    "dist": "electron-builder --win --x64 --publish never",
+    "smoke": "electron smoke/main.js",
+    "icon": "electron scripts/make-icon.js"
+  },
+  "build": {
+    "appId": "com.starklab.windows",
+    "productName": "STARK LAB",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "STARK-LAB-${version}-windows.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "STARK-LAB-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "STARK-LAB-Portable-${version}.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0"
+  }
+}
