@@ -16,6 +16,23 @@ class Words {
   }
 
   get phrase() { return this.tokens.join(' '); }
+  /** The words as a list, lower case. */
+  get lower() { return this.tokens; }
+  get count() { return this.tokens.length; }
+
+  /** True if the whole sentence is exactly one of these phrases. */
+  isAny(phrases) { return phrases.includes(this.phrase); }
+
+  /** The words before one of these closing phrases, or null if none ends the sentence. */
+  before(endings) {
+    for (const ending of [...endings].sort((a, b) => b.length - a.length)) {
+      const size = ending.split(' ').length;
+      if (this.tokens.length > size && this.tokens.slice(-size).join(' ') === ending) {
+        return new Words(this.tokens.slice(0, -size));
+      }
+    }
+    return null;
+  }
   get isEmpty() { return this.tokens.length === 0; }
 
   static #phraseTokens(phrase) { return phrase.split(' '); }

@@ -2,6 +2,8 @@
 
 const { Words } = require('./words');
 const sites = require('./sites');
+const timers = require('./timers');
+const system = require('./system');
 
 const LEADING_FILLERS = ['hey stark', 'ok stark', 'okay stark', 'stark', 'please', 'can you', 'could you', 'would you', 'will you'];
 const TRAILING_FILLERS = ['for me', 'please', 'now'];
@@ -20,6 +22,9 @@ const JOINERS = ['and then', 'then', 'and'];
  *   { type: 'search', site: 'web' | 'youtube', query }
  *   { type: 'map', place, directions }
  *   { type: 'info', kind: 'time' | 'date' | 'help' | 'joke' | 'hello' | 'about' | 'thanks' | 'stop' }
+ *   { type: 'openFile', name }
+ *   { type: 'timer', action }   (see timers.js)
+ *   { type: 'system', action }  (see system.js)
  *   null
  */
 function parse(text) {
@@ -29,7 +34,8 @@ function parse(text) {
   const rest = words.after(OPEN_VERBS);
   if (rest) return parseOpen(rest);
 
-  return parseMap(words) || parseSearch(words) || parseVisit(words) || parseInfo(words);
+  return timers.parse(words) || system.parse(words) || parseMap(words) || parseSearch(words) || parseVisit(words)
+    || parseInfo(words);
 }
 
 function appName(spoken) {
@@ -42,6 +48,10 @@ function candidates(spoken) {
 }
 
 function parseOpen(rest) {
+  // "open file budget", "open the document called notes": matched only against the chosen folder.
+  const file = rest.removingOpenings(['the', 'my', 'a']).after(['file', 'document', 'doc']);
+  if (file) return { type: 'openFile', name: file.removingOpenings(['called', 'named', 'titled', 'the']).phrase };
+
   // "open youtube.com"
   const address = sites.recognise(rest.phrase);
   if (address) return { type: 'openSite', address };
