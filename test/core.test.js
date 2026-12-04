@@ -46,7 +46,7 @@ test('parse: websites and searches', () => {
   assert.deepEqual(parse('search for black holes'), { type: 'search', site: 'web', query: 'black holes' });
   assert.deepEqual(parse('search youtube for lo-fi beats'), { type: 'search', site: 'youtube', query: 'lo-fi beats' });
   assert.deepEqual(parse('search for cats on youtube'), { type: 'search', site: 'youtube', query: 'cats' });
-  assert.deepEqual(parse('play jazz on youtube'), { type: 'search', site: 'youtube', query: 'jazz' });
+  assert.deepEqual(parse('play jazz on youtube'), { type: 'youtubePlay', query: 'jazz' });
   assert.equal(parse('go to somewhere weird'), null);
 });
 

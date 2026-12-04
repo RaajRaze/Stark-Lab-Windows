@@ -1,18 +1,20 @@
 {
   "name": "stark-lab-windows",
   "productName": "STARK LAB",
-  "version": "0.2.0",
-  "description": "STARK LAB for Windows: a JARVIS-style voice assistant interface that opens apps and websites.",
+  "version": "0.3.0",
+  "description": "STARK LAB for Windows: a JARVIS-style voice assistant that opens apps and websites, plays Netflix and YouTube, and researches in your browser.",
   "main": "src/main/main.js",
   "private": true,
   "license": "MIT",
   "author": "STARK LAB",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/core.test.js test/platform.test.js test/features.test.js test/main.test.js",
+    "test": "node --test test/core.test.js test/platform.test.js test/features.test.js test/main.test.js test/windows-features.test.js",
     "dist": "electron-builder --win --x64 --publish never",
     "smoke": "electron smoke/main.js",
-    "icon": "electron scripts/make-icon.js"
+    "icon": "electron scripts/make-icon.js",
+    "fetch-whisper": "node scripts/fetch-whisper.js",
+    "smoke:microphone": "electron smoke/microphone.js voice && electron smoke/microphone.js clap"
   },
   "build": {
     "appId": "com.starklab.windows",
@@ -25,12 +27,6 @@
       "target": [
         {
           "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "portable",
           "arch": [
             "x64"
           ]
@@ -50,9 +46,16 @@
       "allowToChangeInstallationDirectory": true,
       "artifactName": "STARK-LAB-Setup-${version}.${ext}"
     },
-    "portable": {
-      "artifactName": "STARK-LAB-Portable-${version}.${ext}"
-    }
+    "extraResources": [
+      {
+        "from": "vendor/whisper",
+        "to": "whisper"
+      },
+      {
+        "from": "vendor/helper",
+        "to": "helper"
+      }
+    ]
   },
   "devDependencies": {
     "electron": "^45.6.0",

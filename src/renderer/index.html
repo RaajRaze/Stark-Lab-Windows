@@ -3,111 +3,79 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>STARK LAB</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <div class="grid-backdrop" aria-hidden="true"></div>
-  <main class="layout">
-    <section class="stage" aria-label="Assistant">
-      <header class="brand">
-        <span class="brand-mark">STARK LAB</span>
-        <span class="brand-sub" id="demo-tag" hidden>DEMO MODE</span>
-      </header>
-
-      <div class="reactor-wrap">
-        <canvas id="reactor2d" width="640" height="640" aria-hidden="true"></canvas>
-        <canvas id="reactor" class="reactor3d" aria-label="3D reactor" hidden></canvas>
+  <div class="stage-layout">
+    <header class="header">
+      <div class="wordmark">
+        <div class="wordmark-title">STARK LAB</div>
+        <div class="wordmark-sub">PERSONAL ASSISTANT INTERFACE <span id="demo-tag" class="demo" hidden>· DEMO MODE</span></div>
       </div>
-
-      <div class="status" aria-live="polite">
-        <div class="status-state" id="state-label">IDLE</div>
-        <div class="status-detail" id="state-detail">Standing by</div>
+      <div class="clock" aria-label="Time">
+        <div class="clock-time" id="clock-time">--:--:--</div>
+        <div class="clock-date" id="clock-date"></div>
       </div>
+    </header>
 
-      <div class="controls">
-        <button id="talk" class="hud-button primary" type="button">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V22h2v-3.08A7 7 0 0 0 19 12h-2Z"/></svg>
-          <span id="talk-label">TALK</span>
-        </button>
-      </div>
-      <p class="hint" id="hint"></p>
-    </section>
+    <main class="columns">
+      <aside class="telemetry" aria-label="System">
+        <section class="hud">
+          <h2 class="hud-title">SYSTEM <span class="hud-trailing">LIVE</span></h2>
+          <div class="gauge"><div class="readout"><span>CPU LOAD</span><span id="cpu-value">—</span></div><div class="bar" id="cpu-bar"></div></div>
+          <canvas class="sparkline" id="cpu-history" width="300" height="44" aria-hidden="true"></canvas>
+          <div class="gauge"><div class="readout"><span id="memory-label">MEMORY</span><span id="memory-value">—</span></div><div class="bar" id="memory-bar"></div></div>
+          <div class="readout"><span>POWER</span><span id="power-value">—</span></div>
+          <div class="readout"><span>UPTIME</span><span id="uptime-value">—</span></div>
+        </section>
+        <section class="hud">
+          <h2 class="hud-title">MODULES</h2>
+          <ul class="modules" id="modules"></ul>
+        </section>
+      </aside>
 
-    <aside class="panel" aria-label="Conversation and controls">
-      <div class="tabs" role="tablist">
-        <button class="tab active" id="tab-conversation" role="tab" aria-selected="true" type="button">CONVERSATION</button>
-        <button class="tab" id="tab-control" role="tab" aria-selected="false" type="button">CONTROL</button>
-      </div>
-      <section class="view" id="view-conversation">
+      <section class="stage" aria-label="Assistant">
+        <div class="reactor-wrap">
+          <canvas id="reactor2d" width="640" height="640" aria-hidden="true"></canvas>
+          <canvas id="reactor" class="reactor3d" aria-label="3D reactor" hidden></canvas>
+        </div>
+        <div class="status" aria-live="polite">
+          <div class="status-state" id="state-label">IDLE</div>
+          <div class="status-detail" id="state-detail">Standing by</div>
+          <div class="state-bars" aria-hidden="true">
+            <span data-state="idle"></span><span data-state="listening"></span><span data-state="thinking"></span><span data-state="speaking"></span>
+          </div>
+        </div>
+        <p class="hint" id="hint"></p>
+      </section>
+
+      <section class="hud conversation" aria-label="Conversation">
+        <h2 class="hud-title">CONVERSATION <span class="hud-trailing" id="message-count">0 MSG</span></h2>
         <ol class="log" id="log" aria-live="polite"></ol>
         <form class="composer" id="composer" autocomplete="off">
-          <input id="input" type="text" placeholder="Type a command, e.g. open Notepad" maxlength="500" aria-label="Message">
-          <button class="hud-button" type="submit">SEND</button>
+          <input id="input" type="text" placeholder="Type a message…" maxlength="500" aria-label="Message">
+          <button class="icon-button" id="talk" type="button" aria-label="Talk" title="Talk">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V22h2v-3.08A7 7 0 0 0 19 12h-2Z"/></svg>
+          </button>
+          <button class="icon-button" type="submit" aria-label="Send" title="Send">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M11 20V7.83l-5.59 5.59L4 12l8-8 8 8-1.41 1.41L13 7.83V20h-2Z"/></svg>
+          </button>
         </form>
       </section>
-      <section class="view control" id="view-control" hidden>
-        <div class="group">
-          <h3>VOICE</h3>
-          <label class="switch"><input type="checkbox" id="speak"><span class="switch-track"></span><span>Speak replies</span></label>
-          <label class="switch"><input type="checkbox" id="follow-up"><span class="switch-track"></span><span>Keep listening after a reply</span></label>
-          <p class="note">After you ask by voice and STARK asks something back, it listens for about 6 seconds so you can answer without pressing Talk.</p>
-          <label class="field">Voice <select id="voice"></select></label>
-          <label class="field">Speed <input type="range" id="rate" min="0.5" max="1.5" step="0.05"></label>
-          <label class="field">Pitch <input type="range" id="pitch" min="0.5" max="1.5" step="0.05"></label>
-          <div class="row">
-            <button class="hud-button small" id="voice-test" type="button">TEST</button>
-            <button class="hud-button small" id="voice-calm" type="button">CALM BRITISH</button>
-            <button class="hud-button small" id="voice-reset" type="button">RESET</button>
-          </div>
-        </div>
-        <div class="group">
-          <h3>DISPLAY</h3>
-          <label class="switch"><input type="checkbox" id="use-3d"><span class="switch-track"></span><span>3D reactor</span></label>
-          <p class="note" id="note-3d">Drag the 3D reactor to turn it.</p>
-        </div>
-        <div class="group">
-          <h3>STARTUP</h3>
-          <label class="switch"><input type="checkbox" id="open-at-login"><span class="switch-track"></span><span>Open STARK when I sign in</span></label>
-          <p class="note">It starts quietly in the system tray. Ctrl+Alt+Space talks from any app. Closing the window leaves it running; quit from its tray icon.</p>
-        </div>
-        <div class="group">
-          <h3>TIMERS AND ALARMS</h3>
-          <button class="hud-button small" id="stop-ringing" type="button" hidden>STOP RINGING</button>
-          <ul class="items" id="timer-list"></ul>
-          <p class="note" id="timer-note">None running. Say “set a timer for 10 minutes” or “wake me up at 7 am”.</p>
-        </div>
-        <div class="group">
-          <h3>FILES</h3>
-          <label class="switch"><input type="checkbox" id="files-on"><span class="switch-track"></span><span>Open files from one folder</span></label>
-          <p class="note" id="files-folder">No folder chosen yet.</p>
-          <div class="row">
-            <button class="hud-button small" id="files-choose" type="button">CHOOSE FOLDER</button>
-            <button class="hud-button small" id="files-remove" type="button">REMOVE</button>
-          </div>
-          <p class="note">Say “open file budget”. Only plain files inside this folder are opened, never programs, scripts or shortcuts.</p>
-        </div>
-        <div class="group">
-          <h3>ROUTINES</h3>
-          <ul class="items" id="routine-list"></ul>
-          <button class="hud-button small" id="routine-new" type="button">NEW ROUTINE</button>
-          <form class="editor" id="routine-editor" hidden>
-            <label class="field">Name <input type="text" id="routine-name" maxlength="40" placeholder="Study mode"></label>
-            <label class="field stack">Commands, one per line
-              <textarea id="routine-steps" rows="4" placeholder="set volume to 30&#10;open Notepad"></textarea></label>
-            <ul class="problems" id="routine-problems"></ul>
-            <div class="row">
-              <button class="hud-button small" type="submit">SAVE</button>
-              <button class="hud-button small" id="routine-cancel" type="button">CANCEL</button>
-            </div>
-          </form>
-          <p class="note">Say the routine's name, or “run” and its name, to run every command in order.</p>
-        </div>
-      </section>
-    </aside>
-  </main>
+    </main>
+
+    <footer class="footer">
+      <div class="credit">Made by Raaj Penwala</div>
+      <div class="shortcuts" id="shortcuts">CTRL+L TALK · ESC STOP · CTRL+ALT+SPACE TALK FROM ANY APP · F11 FULL SCREEN · CTRL+0 CONTROL PANEL</div>
+      <div class="credit twin" aria-hidden="true">Made by Raaj Penwala</div>
+    </footer>
+  </div>
+  <script src="../core/audio.js"></script>
+  <script src="microphone.js"></script>
   <script src="reactor.js"></script>
   <script src="app.js"></script>
 </body>

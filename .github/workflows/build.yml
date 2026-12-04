@@ -1,11 +1,14 @@
 name: Build Windows app
 
-# Builds the Windows installer, the single-file portable app and a ZIP.
+# Builds the Windows installer and a ZIP, after checking speech recognition and the browser helper on a
+# real Windows machine.
+#  - Every push to main runs the checks and builds the files (they appear as an artifact).
 #  - Run it by hand: Actions tab, "Build Windows app", "Run workflow". The files appear as an artifact.
-#  - Publish a release: push a tag that starts with v (for example v0.1.0). The files are attached to a
+#  - Publish a release: push a tag that starts with v (for example v0.3.0). The files are attached to a
 #    GitHub release that anyone with the link can download.
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -28,6 +31,37 @@ jobs:
 
       - name: Test
         run: npm test
+
+      # whisper.cpp and the speech model, checked against fixed SHA-256 checksums.
+      - name: Fetch speech recognition
+        run: node scripts/fetch-whisper.js
+
+      - name: Show what speech recognition needs from Windows
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -find "VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          & $dumpbin /dependents vendor\whisper\whisper-cli.exe
+          Get-ChildItem vendor\whisper | Format-Table Name, Length
+
+      # Understands three recordings made on a Mac, and logs how long each takes.
+      - name: Check speech recognition
+        run: node scripts/check-whisper.js --compare
+
+      # The browser helper, compiled with the C# compiler every Windows PC's .NET Framework 4 includes.
+      - name: Build the browser helper
+        shell: pwsh
+        run: |
+          $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+          New-Item -ItemType Directory -Force vendor\helper | Out-Null
+          & "$fw\csc.exe" /nologo /target:exe /platform:x64 /optimize+ /out:vendor\helper\StarkBrowser.exe `
+            /lib:"$fw\WPF" /r:UIAutomationClient.dll /r:UIAutomationTypes.dll /r:WindowsBase.dll `
+            /r:System.Web.Extensions.dll /r:System.Core.dll windows\StarkBrowser.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check the browser helper
+        run: node scripts/check-helper.js
 
       - name: Build
         run: npm run dist

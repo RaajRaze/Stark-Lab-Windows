@@ -9,6 +9,7 @@ const systemRules = require('./system');
 const files = require('./files');
 const routineRules = require('./routines');
 const { dateFor } = require('./clock');
+const privacy = require('./privacy');
 
 const JOKES = [
   'Why do programmers prefer dark mode? Because light attracts bugs.',
@@ -22,7 +23,8 @@ const HELP =
   'I can open apps, like “open Notepad”, websites, like “open Netflix”, and files from the folder you choose. '
   + 'I can search the web or YouTube, find places on a map, set timers and alarms, change the brightness, volume and '
   + 'dark mode, lock the screen, take a screenshot, check the battery, run your routines, tell the time, do sums, and '
-  + 'tell jokes. I can’t answer general questions in this version.';
+  + 'tell jokes. I can play things on YouTube and Netflix, like “play lo-fi beats on YouTube”, and research a topic in '
+  + 'your browser, like “research coral reefs”. I can’t answer general questions in this version.';
 
 const CHOICES_SHOWN = 5;
 
@@ -44,6 +46,9 @@ function asksForMore(text) {
  *   files                  -> { list() -> entries or null, open(entry) }                       (optional)
  *   system                 -> see systemAction below                                           (optional)
  *   routines()             -> [{ id, name, steps }]                                            (optional)
+ *   media                  -> createBrowserTasks(...) from browser.js                          (optional)
+ *   summarise(topic, pages) -> text; throws if ChatGPT can't be used                          (optional)
+ *   canSummarise()         -> whether ChatGPT is signed in                                     (optional)
  *   now(), random()
  *
  * Only the newest message the user wrote is ever read as a command. Each reply says only after a step
@@ -51,8 +56,12 @@ function asksForMore(text) {
  */
 function createEngine({
   apps, openApp, openUrl, timers = null, files: fileStore = null, system = null, routines = async () => [],
+  media = null, summarise = null, canSummarise = async () => false,
   now = () => new Date(), random = Math.random,
 }) {
+  /** The latest research summary, kept only in memory, so it can be read out when asked for. */
+  let findings = null;
+
   function say(text, extra = {}) { return { text, expectsFollowUp: asksForMore(text), ...extra }; }
 
   async function reply(text) {
@@ -78,8 +87,98 @@ function createEngine({
       case 'info': return info(command.kind);
       case 'timer': return timerAction(command.action);
       case 'system': return systemAction(command.action);
+      case 'youtubePlay': return youtubePlay(command.query);
+      case 'netflixPlay': return netflixPlay(command.title);
+      case 'netflixProfile': return netflixProfile(command.profile, command.title);
+      case 'research': return researchTopic(command.topic);
+      case 'researchRecall':
+        return findings
+          ? say(findings, { expectsFollowUp: true })
+          : say('I haven’t done any research yet. Say “research” and a topic, such as “research coral reefs”.');
       default: return say('I don’t know how to do that.');
     }
+  }
+
+  // ---- Netflix, YouTube and research, in the default browser ----------------------------
+
+  const titled = (text) => String(text).replace(/\b\p{L}/gu, (letter) => letter.toUpperCase());
+  const NO_BROWSER = 'I asked your browser to open it, but it didn’t stay in front, so I stopped.';
+
+  async function youtubePlay(query) {
+    if (!media) return search({ site: 'youtube', query });
+    const result = await media.playOnYouTube(query);
+    switch (result.kind) {
+      case 'playing': return say(`Playing “${result.title}” on YouTube.`);
+      case 'opened': return say(`I opened “${result.title}” on YouTube, but I couldn’t confirm it’s playing.`);
+      case 'noVideo': return say(`I searched YouTube for “${query}”, but I couldn’t pick a video. Choose one there.`);
+      default: return say(NO_BROWSER);
+    }
+  }
+
+  async function netflixPlay(title) {
+    if (!media) return openSite('netflix.com');
+    const name = titled(title);
+    const result = await media.playOnNetflix(title);
+    switch (result.kind) {
+      case 'playing': return say(`Playing ${name} on Netflix.`);
+      case 'unconfirmed': return say(`I pressed Play for ${name}, but I couldn’t confirm it started.`);
+      case 'noTitle': return say(`I opened Netflix’s search, but I couldn’t see a title called “${name}”. Choose it there, or say its full name.`);
+      case 'noPlayButton': return say(`I opened ${name} on Netflix, but I couldn’t find its Play button.`);
+      case 'whoIsWatching': return say('Netflix is asking who’s watching. Say “go to Netflix profile” and your name first.');
+      default: return say(NO_BROWSER);
+    }
+  }
+
+  /** Plays only once Netflix is past "Who's watching?": with the profile chosen, or because it didn't ask. */
+  async function netflixProfile(profile, title) {
+    if (!media) return openSite('netflix.com');
+    const who = titled(profile);
+    const result = await media.chooseNetflixProfile(profile);
+    let lead;
+    switch (result.kind) {
+      case 'selected': lead = `I chose the profile “${who}”.`; break;
+      case 'noPicker': lead = 'Netflix didn’t ask who’s watching, so it’s already in a profile.'; break;
+      case 'unconfirmed':
+        return say(`I opened Netflix and pressed “${who}”, but the profile screen is still showing${title ? ', so I haven’t played anything' : ''}.`);
+      case 'notFound':
+        return say(`I opened Netflix but couldn’t choose the profile “${who}”${title ? ', so I haven’t played anything' : ''}. ${result.reason}`);
+      default: return say(NO_BROWSER);
+    }
+    if (!title) return say(result.kind === 'selected' ? `Opened Netflix and selected the profile “${who}”.` : `I opened Netflix. ${lead}`);
+    const played = await netflixPlay(title);
+    return say(`${lead} ${played.text}`);
+  }
+
+  async function researchTopic(topic) {
+    if (!topic) return say('Say “research” and the topic, such as “research animal welfare laws”.');
+    if (privacy.holdsSecret(topic)) return say('That looks like it involves a password, key or card number, so I haven’t searched for it.');
+    if (!media) return search({ site: 'web', query: topic });
+    findings = null; // An earlier summary must not be given as the answer to this one.
+    const read = await media.readAbout(topic, { searchUrl: sites.searchUrl(topic, 'web') });
+    if (read.kind === 'noBrowser') return say(NO_BROWSER);
+    if (read.kind === 'noResults') {
+      return say('I searched in your browser but couldn’t find any results to open. If the page is asking you to confirm you’re human, that’s one for you.');
+    }
+    const opened = read.tabs - 1 === 1 ? '1 page' : `${read.tabs - 1} pages`;
+    if (!read.pages.length) return say(`I opened ${opened} in your browser but couldn’t read their text. Your browser may not let STARK read pages.`);
+    if (privacy.isPrivate(topic)) return say(`I opened ${opened} in your browser. That topic sounds private, so I haven’t sent anything to ChatGPT to sum up.`);
+    if (!summarise || !(await canSummarise())) {
+      return say(`I opened ${opened} in your browser. To have me sum them up, sign in to ChatGPT in the control panel.`);
+    }
+    let summary;
+    try {
+      summary = await summarise(topic, read.pages);
+    } catch (error) {
+      return say(`I opened ${opened} in your browser but couldn’t sum them up. ${error.message}`);
+    }
+    const sources = formatList(read.pages.map((page) => page.site));
+    findings = `${summary} Sources: ${sources}. The pages are open in your browser.`;
+    // Shown, not read out: it's long. "Tell me what you found" reads it.
+    return say(findings, {
+      expectsFollowUp: true,
+      spoken: 'I’ve finished the research and put it on screen. Say “tell me what you found” to hear it.',
+      answeredBy: 'chatgpt',
+    });
   }
 
   /** Runs each step in turn and reports each. A step that fails is reported and the rest still run. */

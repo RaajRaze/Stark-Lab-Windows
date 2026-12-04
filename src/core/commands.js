@@ -4,6 +4,7 @@ const { Words } = require('./words');
 const sites = require('./sites');
 const timers = require('./timers');
 const system = require('./system');
+const media = require('./media');
 
 const LEADING_FILLERS = ['hey stark', 'ok stark', 'okay stark', 'stark', 'please', 'can you', 'could you', 'would you', 'will you'];
 const TRAILING_FILLERS = ['for me', 'please', 'now'];
@@ -25,11 +26,17 @@ const JOINERS = ['and then', 'then', 'and'];
  *   { type: 'openFile', name }
  *   { type: 'timer', action }   (see timers.js)
  *   { type: 'system', action }  (see system.js)
+ *   { type: 'youtubePlay', query } | { type: 'netflixPlay', title } | { type: 'netflixProfile', profile, title? }
+ *   { type: 'research', topic } | { type: 'researchRecall' }   (see media.js)
  *   null
  */
 function parse(text) {
   const words = new Words(text).removingOpenings(LEADING_FILLERS).removingEndings(TRAILING_FILLERS);
   if (words.isEmpty) return null;
+
+  // Before "open", so "open Netflix and play Dark" is Netflix, not an app called Netflix.
+  const played = media.parse(words);
+  if (played) return played;
 
   const rest = words.after(OPEN_VERBS);
   if (rest) return parseOpen(rest);
@@ -72,10 +79,6 @@ function parseSearch(words) {
     site = 'youtube';
   } else {
     query = words.after(['search for', 'search', 'look up', 'find', 'google']);
-  }
-  // "play lo-fi beats on youtube"
-  if (!query && words.startsWith('play') && /\bon youtube$/.test(words.phrase)) {
-    query = words.after(['play']);
   }
   if (!query) return null;
 

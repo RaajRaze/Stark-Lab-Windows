@@ -5,26 +5,40 @@
   const log = $('log');
   const input = $('input');
   const talkButton = $('talk');
-  const talkLabel = $('talk-label');
   const hint = $('hint');
 
   // ---- The bridge to the app, or a stand-in when the page is opened on its own --------------
 
   const demo = !window.stark;
-  const memory = { speakReplies: true, followUp: true, use3D: false, voiceRate: 1, voicePitch: 1, voiceName: '', openAtLogin: false };
+  const memory = {
+    speakReplies: true, followUp: true, use3D: false, voiceRate: 1, voicePitch: 1, voiceName: '', openAtLogin: false,
+    clapEnabled: false, clapSensitivity: 'medium',
+  };
   const stark = window.stark || {
     ask: async (text) => ({ text: `Demo mode: I heard “${text}”. Run the desktop app to open apps and websites.` }),
-    listen: async () => ({ error: 'Voice input is only available in the desktop app on Windows.' }),
+    transcribe: async () => ({ error: 'Voice input needs the Windows app.' }),
     cancelListening: async () => {},
-    info: async () => ({ platform: 'browser', voiceAvailable: false, shortcut: 'Ctrl+Alt+Space', version: 'demo' }),
-    onTalk: () => {}, onAlert: () => {}, onSilenced: () => {}, reportState: () => {},
+    info: async () => ({ platform: 'browser', voiceAvailable: false, voiceProblem: 'Voice input needs the Windows app.', shortcut: 'Ctrl+Alt+Space', version: 'demo' }),
+    onTalk: () => {}, onAlert: () => {}, onSilenced: () => {}, onStop: () => {}, reportState: () => {},
+    clap: () => {}, showControl: async () => {}, telemetry: async () => ({}), onClapPause: () => {}, onStageFront: () => {}, onSetting: () => {},
     settings: { get: async () => ({ ...memory }), set: async (k, v) => { memory[k] = v; return true; }, setOpenAtLogin: async (on) => on },
     timers: { list: async () => [], cancel: async () => [], silence: async () => false },
-    files: { info: async () => ({ folder: null, enabled: true, count: null }), choose: async () => ({ folder: null, enabled: true }), remove: async () => ({}), enable: async () => ({}) },
-    routines: { list: async () => [], save: async () => ({ ok: false, problems: ['Routines need the desktop app.'] }), remove: async () => [] },
+    chatGPT: { info: async () => ({ signedIn: false }), onChange: () => {} },
   };
   if (demo) $('demo-tag').hidden = false;
   let settings = { ...memory };
+  let info = { voiceAvailable: false };
+  let chatGPT = { signedIn: false };
+
+  // ---- Header clock ----------------------------------------------------------------------------
+
+  function tick() {
+    const now = new Date();
+    $('clock-time').textContent = now.toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true }).toUpperCase();
+    $('clock-date').textContent = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).toUpperCase();
+  }
+  tick();
+  setInterval(tick, 1000);
 
   // ---- Reactors: the flat one always, the 3D one when chosen and available ------------------
 
@@ -33,7 +47,6 @@
   let using3D = false;
   let loading3D = null;
 
-  /** Loads the 3D scene once, from the app's own files. Falls back to the flat reactor if it can't run. */
   function load3D() {
     if (window.STARK) return Promise.resolve(true);
     if (loading3D) return loading3D;
@@ -52,31 +65,23 @@
       canvas3d.hidden = false;
       $('reactor2d').hidden = true;
       reactor2d.stop();
-      const ready = await load3D();
-      if (!ready) {
-        canvas3d.hidden = true;
-        $('reactor2d').hidden = false;
-        reactor2d.start();
-        $('note-3d').textContent = 'This PC’s graphics couldn’t start the 3D view, so the flat reactor is shown.';
-        using3D = false;
-        return;
-      }
-      window.STARK.setActive(true);
+      if (!(await load3D())) { show3D(false); return; }
+      window.STARK.setActive(document.visibilityState === 'visible');
       window.STARK.setState(state);
       using3D = true;
-      $('note-3d').textContent = 'Drag the 3D reactor to turn it. It draws fewer frames when idle and stops when hidden.';
     } else {
       if (window.STARK) window.STARK.setActive(false);
       canvas3d.hidden = true;
       $('reactor2d').hidden = false;
       reactor2d.start();
       using3D = false;
-      $('note-3d').textContent = 'The flat reactor is shown. Switch this on for the 3D one.';
     }
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (using3D && window.STARK) window.STARK.setActive(document.visibilityState === 'visible');
+    const visible = document.visibilityState === 'visible';
+    if (using3D && window.STARK) window.STARK.setActive(visible);
+    if (visible) refreshTelemetry();
   });
 
   function pulse(strength) {
@@ -95,56 +100,56 @@
   let state = 'idle';
   let followingUp = false;
   let currentReply = '';
-  let voiceAvailable = false;
   let exchange = 0; // Bumped by every new request, so a stale one can never overwrite a newer one.
 
   function setState(next) {
     state = next;
     reactor2d.setMood(next);
     if (using3D && window.STARK) window.STARK.setState(next);
-    $('state-label').textContent = followingUp && next === 'listening' ? 'LISTENING FOR A REPLY' : STATES[next][0];
+    $('state-label').textContent = followingUp && next === 'listening' ? 'LISTENING' : STATES[next][0];
     $('state-detail').textContent = followingUp && next === 'listening' ? 'Go ahead, or stay quiet to finish' : STATES[next][1];
+    for (const bar of document.querySelectorAll('.state-bars span')) bar.classList.toggle('active', bar.dataset.state === next);
     const listening = next === 'listening';
     talkButton.classList.toggle('active', listening);
-    talkLabel.textContent = listening ? 'LISTENING…' : 'TALK';
     talkButton.setAttribute('aria-pressed', String(listening));
     stark.reportState({ state: next, transcript: '', reply: next === 'speaking' ? currentReply : '', followUp: followingUp });
     if (next === 'idle') speakNextAnnouncement();
   }
 
-  function addMessage(role, text) {
+  let messageCount = 0;
+  function addMessage(role, text, extra = {}) {
     const item = document.createElement('li');
     item.className = `msg ${role}`;
     const who = document.createElement('div');
     who.className = 'who';
-    who.textContent = { user: 'YOU', assistant: 'STARK', system: 'NOTICE' }[role];
+    const time = new Date().toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true }).toUpperCase();
+    const tag = extra.answeredBy === 'chatgpt' ? '  ·  CHATGPT' : '';
+    who.textContent = `${{ user: 'YOU', assistant: 'STARK', system: 'SYSTEM' }[role]}  ${time}${tag}`;
     const bubble = document.createElement('div');
     bubble.className = 'bubble';
     bubble.textContent = text; // Always text, never HTML.
     item.append(who, bubble);
     log.append(item);
     log.scrollTop = log.scrollHeight;
+    messageCount += 1;
+    $('message-count').textContent = `${messageCount} MSG`;
   }
 
   // ---- Speaking --------------------------------------------------------------------------------
 
   const synth = window.speechSynthesis;
   const voices = () => (synth ? synth.getVoices().filter((voice) => /^en/i.test(voice.lang)) : []);
-
   function bestBritishVoice() {
     const english = voices();
     return english.find((voice) => /en-GB/i.test(voice.lang) && /george|ryan|daniel|oliver|arthur/i.test(voice.name))
       || english.find((voice) => /en-GB/i.test(voice.lang)) || english[0] || null;
   }
-
-  function chosenVoice() {
-    return voices().find((voice) => voice.name === settings.voiceName) || bestBritishVoice();
-  }
+  const chosenVoice = () => voices().find((voice) => voice.name === settings.voiceName) || bestBritishVoice();
 
   /** Resolves when the text has been spoken. A timeout ends it too, so STARK never stays stuck on SPEAKING. */
   function speak(text) {
     return new Promise((resolve) => {
-      if (!synth || !settings.speakReplies) return resolve();
+      if (!synth || !settings.speakReplies || !text) return resolve();
       synth.cancel();
       let finished = false;
       const finish = () => { if (!finished) { finished = true; clearTimeout(timer); resolve(); } };
@@ -160,7 +165,6 @@
       synth.speak(utterance);
     });
   }
-
   function stopSpeaking() { if (synth) synth.cancel(); }
 
   // ---- Timer and alarm alerts: a chime, and an announcement once STARK is free ----------------
@@ -168,7 +172,6 @@
   const announcements = [];
   let chiming = null;
   let audio = null;
-
   function chime() {
     try {
       audio = audio || new AudioContext();
@@ -184,18 +187,14 @@
         oscillator.start(start + offset);
         oscillator.stop(start + offset + 0.55);
       }
-    } catch {
-      // No sound device: the spoken alert and the notification still happen.
-    }
+    } catch { /* No sound device: the spoken alert and the notification still happen. */ }
   }
-
   function startChiming() {
     stopChiming();
     let count = 0;
     chime();
     chiming = setInterval(() => { count += 1; if (count >= 20) stopChiming(); else chime(); }, 3000);
   }
-
   function stopChiming() { clearInterval(chiming); chiming = null; }
 
   function speakNextAnnouncement() {
@@ -208,13 +207,15 @@
     speak(text).then(() => { if (mine === exchange) setState('idle'); });
   }
 
-  stark.onAlert(({ text }) => {
-    startChiming();
-    announcements.push(text);
-    refreshTimers();
-    speakNextAnnouncement(); // Only if STARK isn't busy; otherwise it waits.
+  stark.onAlert(({ text }) => { startChiming(); announcements.push(text); speakNextAnnouncement(); });
+  stark.onSilenced(() => stopChiming());
+
+  // ---- Listening: the microphone, Whisper, and claps -----------------------------------------
+
+  const microphone = new window.Microphone({
+    onLevel: (level) => { if (level > 0.02) pulse(Math.min(level * 6, 1)); },
+    onDoubleClap: () => { stark.clap(); refreshModules(); },
   });
-  stark.onSilenced(() => { stopChiming(); refreshTimers(); });
 
   // ---- Conversation ----------------------------------------------------------------------------
 
@@ -224,23 +225,23 @@
     const mine = ++exchange;
     followingUp = false;
     stopSpeaking();
-    await stark.cancelListening();
+    microphone.stop();
     addMessage('user', message);
     setState('thinking');
 
     const reply = await stark.ask(message);
     if (mine !== exchange) return;
-    addMessage(reply.failed ? 'system' : 'assistant', reply.text);
-    refreshTimers();
+    addMessage(reply.failed ? 'system' : 'assistant', reply.text, reply);
 
     if (reply.stop) { stopSpeaking(); stopChiming(); setState('idle'); return; }
     currentReply = reply.text;
     setState('speaking');
     pulse(1);
-    await speak(reply.text);
+    // A long research summary is shown and not read out unless asked for; `spoken` says what to say instead.
+    await speak(typeof reply.spoken === 'string' ? reply.spoken : reply.text);
     if (mine !== exchange) return;
     // After a spoken question that invites an answer, listen once more without being asked.
-    if (spoken && reply.expectsFollowUp && settings.followUp && voiceAvailable && !announcements.length) {
+    if (spoken && reply.expectsFollowUp && settings.followUp && info.voiceAvailable && !announcements.length) {
       listen({ followUp: true });
     } else {
       setState('idle');
@@ -252,16 +253,33 @@
     followingUp = followUp;
     stopSpeaking();
     setState('listening');
-    const heard = await stark.listen({ followUp });
+    let recording;
+    try {
+      recording = await microphone.record({ followUp });
+    } catch (error) {
+      if (mine !== exchange) return;
+      followingUp = false;
+      addMessage('system', error.message);
+      setState('idle');
+      return;
+    }
     if (mine !== exchange) return;
     const wasFollowUp = followingUp;
     followingUp = false;
+    if (!recording) {
+      // A follow-up nobody answered closes quietly.
+      if (!wasFollowUp) addMessage('system', 'I didn’t hear anything.');
+      setState('idle');
+      return;
+    }
+    setState('thinking');
+    const heard = await stark.transcribe(recording);
+    if (mine !== exchange) return;
     if (heard.error) {
       addMessage('system', heard.error);
       setState('idle');
     } else if (!heard.text) {
-      // A follow-up nobody answered closes quietly.
-      if (!wasFollowUp) addMessage('system', 'I didn’t hear anything.');
+      if (!wasFollowUp) addMessage('system', 'I didn’t catch that. Try again, a little closer to the microphone.');
       setState('idle');
     } else {
       submit(heard.text, { spoken: true });
@@ -269,15 +287,10 @@
   }
 
   async function talk() {
-    if (state === 'listening') {
-      exchange += 1;
-      followingUp = false;
-      await stark.cancelListening();
-      setState('idle');
-      return;
-    }
-    if (!voiceAvailable) {
-      showHint('Voice input needs the Windows version. You can type instead.', true);
+    // Pressing again while listening finishes the sentence, as on the Mac.
+    if (state === 'listening') { microphone.finish(); return; }
+    if (!info.voiceAvailable) {
+      showHint(info.voiceProblem || 'Voice input isn’t available. You can type instead.', true);
       input.focus();
       return;
     }
@@ -290,6 +303,7 @@
     announcements.length = 0;
     stopSpeaking();
     stopChiming();
+    microphone.stop();
     stark.cancelListening();
     stark.timers.silence();
     setState('idle');
@@ -300,113 +314,112 @@
     hint.classList.toggle('warn', warn);
   }
 
-  // ---- Control panel -----------------------------------------------------------------------------
+  // ---- SYSTEM and MODULES panels ---------------------------------------------------------------
 
-  function showTab(name) {
-    for (const tab of ['conversation', 'control']) {
-      const active = tab === name;
-      $(`tab-${tab}`).classList.toggle('active', active);
-      $(`tab-${tab}`).setAttribute('aria-selected', String(active));
-      $(`view-${tab}`).hidden = !active;
+  const history = [];
+  function bar(element, value) {
+    if (!element.children.length) for (let i = 0; i < 28; i += 1) element.append(document.createElement('i'));
+    [...element.children].forEach((segment, i) => segment.classList.toggle('on', value != null && i / 28 < value));
+  }
+  function sparkline() {
+    const canvas = $('cpu-history');
+    const context = canvas.getContext('2d');
+    const { width, height } = canvas;
+    context.clearRect(0, 0, width, height);
+    if (history.length < 2) return;
+    const step = width / 47;
+    const start = width - step * (history.length - 1);
+    context.beginPath();
+    history.forEach((value, i) => {
+      const x = start + i * step;
+      const y = height - 1 - value * (height - 2);
+      if (i === 0) context.moveTo(x, y); else context.lineTo(x, y);
+    });
+    context.strokeStyle = '#3de6ff';
+    context.lineWidth = 1.2;
+    context.stroke();
+    context.lineTo(width, height);
+    context.lineTo(start, height);
+    const fill = context.createLinearGradient(0, 0, 0, height);
+    fill.addColorStop(0, 'rgba(31, 133, 255, 0.35)');
+    fill.addColorStop(1, 'rgba(31, 133, 255, 0)');
+    context.fillStyle = fill;
+    context.fill();
+  }
+  const percent = (value) => (value == null ? '—' : `${Math.round(value * 100)}%`);
+
+  async function refreshTelemetry() {
+    if (document.visibilityState !== 'visible') return;
+    const data = await stark.telemetry();
+    if (data.cpu != null) {
+      history.push(data.cpu);
+      if (history.length > 48) history.shift();
     }
-    if (name === 'control') { refreshTimers(); refreshFiles(); refreshRoutines(); }
+    $('cpu-value').textContent = percent(data.cpu);
+    bar($('cpu-bar'), data.cpu);
+    sparkline();
+    if (data.totalMemory) $('memory-label').textContent = `MEMORY  ${Math.round(data.totalMemory / 1073741824)} GB`;
+    $('memory-value').textContent = percent(data.memory);
+    bar($('memory-bar'), data.memory);
+    $('power-value').textContent = data.onBattery ? 'BATTERY' : 'PLUGGED IN';
+    if (data.uptime != null) {
+      const minutes = Math.floor(data.uptime / 60);
+      $('uptime-value').textContent = `${Math.floor(minutes / 1440)}D ${Math.floor(minutes / 60) % 24}H ${minutes % 60}M`;
+    }
+    refreshModules();
+  }
+  setInterval(refreshTelemetry, 2000);
+
+  function refreshModules() {
+    const rows = [
+      ['INTERFACE', true, 'ONLINE'],
+      ['VOICE INPUT', info.voiceAvailable, info.voiceAvailable ? 'WHISPER' : 'UNAVAILABLE'],
+      ['SPEECH OUTPUT', settings.speakReplies, settings.speakReplies ? 'ONLINE' : 'MUTED'],
+      ['INTELLIGENCE', chatGPT.signedIn, chatGPT.signedIn ? 'CHATGPT' : 'COMMANDS ONLY'],
+      ['AUTOMATION', true, 'APPS AND SITES'],
+      ['BROWSER CONTROL', Boolean(info.browserControl), info.browserControl ? 'DEFAULT BROWSER' : 'UNAVAILABLE'],
+      ['CLAP TO RETURN', microphone.clapStatus === 'MIC ON', microphone.clapStatus],
+    ];
+    $('modules').replaceChildren(...rows.map(([name, online, value]) => {
+      const row = document.createElement('li');
+      row.className = online ? 'online' : '';
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      const label = document.createElement('span');
+      label.textContent = name;
+      const shown = document.createElement('span');
+      shown.className = 'value';
+      shown.textContent = value;
+      row.append(dot, label, shown);
+      return row;
+    }));
   }
 
-  async function saveSetting(key, value) {
-    if (await stark.settings.set(key, value)) settings[key] = value;
-  }
+  // ---- Settings ----------------------------------------------------------------------------------
 
-  function fillVoices() {
-    const select = $('voice');
-    select.replaceChildren();
-    for (const voice of voices()) {
-      const option = document.createElement('option');
-      option.value = voice.name;
-      option.textContent = `${voice.name} (${voice.lang})`;
-      select.append(option);
-    }
-    const current = chosenVoice();
-    if (current) select.value = current.name;
+  async function applyClap() {
+    await microphone.setClap(Boolean(settings.clapEnabled), settings.clapSensitivity);
+    refreshModules();
   }
 
   async function loadSettings() {
     settings = { ...settings, ...(await stark.settings.get()) };
-    $('speak').checked = settings.speakReplies;
-    $('follow-up').checked = settings.followUp;
-    $('rate').value = settings.voiceRate;
-    $('pitch').value = settings.voicePitch;
-    $('use-3d').checked = settings.use3D;
-    $('open-at-login').checked = Boolean(settings.openAtLogin);
-    fillVoices();
     await show3D(settings.use3D);
+    await applyClap();
   }
 
-  function item(text, buttons) {
-    const li = document.createElement('li');
-    const label = document.createElement('span');
-    label.textContent = text;
-    li.append(label);
-    for (const [title, action] of buttons) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'hud-button small';
-      button.textContent = title;
-      button.addEventListener('click', action);
-      li.append(button);
-    }
-    return li;
-  }
-
-  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-  function remaining(timer) {
-    const seconds = Math.max(0, Math.ceil((new Date(timer.fireDate) - Date.now()) / 1000));
-    if (timer.kind === 'alarm') return new Date(timer.fireDate).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', weekday: 'short' });
-    if (seconds < 60) return `${plural(seconds, 'second')} left`;
-    if (seconds < 3600) return `${plural(Math.floor(seconds / 60), 'minute')} ${seconds % 60}s left`;
-    return `${plural(Math.floor(seconds / 3600), 'hour')} ${plural(Math.floor((seconds % 3600) / 60), 'minute')} left`;
-  }
-
-  async function refreshTimers() {
-    const list = await stark.timers.list();
-    const element = $('timer-list');
-    element.replaceChildren(...list.map((timer) => item(
-      `${timer.label ? `${timer.label[0].toUpperCase()}${timer.label.slice(1)} ` : ''}${timer.kind}: ${remaining(timer)}`,
-      [['CANCEL', async () => { await stark.timers.cancel(timer.id); refreshTimers(); }]],
-    )));
-    $('timer-note').hidden = list.length > 0;
-    $('stop-ringing').hidden = !chiming;
-  }
-  setInterval(() => { if (!$('view-control').hidden) refreshTimers(); }, 1000);
-
-  async function refreshFiles(info) {
-    const data = info || await stark.files.info();
-    $('files-on').checked = data.enabled !== false;
-    const where = data.folder ? `Folder: ${data.folder}${data.count != null ? ` (${plural(data.count, 'file')})` : ''}` : 'No folder chosen yet.';
-    $('files-folder').textContent = data.problem ? `${where}. ${data.problem}` : where;
-    $('files-remove').hidden = !data.folder;
-  }
-
-  let editing = null;
-  async function refreshRoutines() {
-    const list = await stark.routines.list();
-    $('routine-list').replaceChildren(...list.map((routine) => item(
-      `${routine.name} (${plural(routine.steps.length, 'command')})`,
-      [
-        ['RUN', () => { showTab('conversation'); submit(routine.name); }],
-        ['EDIT', () => openEditor(routine)],
-        ['DELETE', async () => { await stark.routines.remove(routine.id); refreshRoutines(); }],
-      ],
-    )));
-  }
-
-  function openEditor(routine) {
-    editing = routine;
-    $('routine-name').value = routine ? routine.name : '';
-    $('routine-steps').value = routine ? routine.steps.join('\n') : '';
-    $('routine-problems').replaceChildren();
-    $('routine-editor').hidden = false;
-    $('routine-name').focus();
-  }
+  stark.onSetting(({ key, value }) => {
+    settings[key] = value;
+    if (key === 'use3D') show3D(value);
+    if (key === 'speakReplies' && !value) stopSpeaking();
+    if (key === 'clapEnabled' || key === 'clapSensitivity') applyClap();
+    refreshModules();
+  });
+  // Claps aren't listened for while STARK is in front (there is nothing to bring back), while
+  // recording, or while the PC is locked or asleep.
+  stark.onStageFront((front) => microphone.pauseClap('front', front).then(refreshModules));
+  stark.onClapPause(({ reason, on }) => microphone.pauseClap(reason, on).then(refreshModules));
+  stark.chatGPT.onChange((data) => { chatGPT = data; refreshModules(); });
 
   // ---- Wiring ----------------------------------------------------------------------------------
 
@@ -418,67 +431,27 @@
   });
   talkButton.addEventListener('click', talk);
   stark.onTalk(talk);
-  if (stark.onStop) stark.onStop(stopEverything);
-  $('tab-conversation').addEventListener('click', () => showTab('conversation'));
-  $('tab-control').addEventListener('click', () => showTab('control'));
-
-  $('speak').addEventListener('change', (e) => { saveSetting('speakReplies', e.target.checked); if (!e.target.checked) stopSpeaking(); });
-  $('follow-up').addEventListener('change', (e) => saveSetting('followUp', e.target.checked));
-  $('rate').addEventListener('change', (e) => saveSetting('voiceRate', Number(e.target.value)));
-  $('pitch').addEventListener('change', (e) => saveSetting('voicePitch', Number(e.target.value)));
-  $('voice').addEventListener('change', (e) => saveSetting('voiceName', e.target.value));
-  $('voice-test').addEventListener('click', () => speak('Good evening. All systems are online, and standing by.'));
-  $('voice-calm').addEventListener('click', async () => {
-    const voice = bestBritishVoice();
-    if (voice) await saveSetting('voiceName', voice.name);
-    await saveSetting('voiceRate', 0.9);
-    await saveSetting('voicePitch', 0.86);
-    loadSettings();
-  });
-  $('voice-reset').addEventListener('click', async () => { await saveSetting('voiceRate', 1); await saveSetting('voicePitch', 1); loadSettings(); });
-  $('use-3d').addEventListener('change', async (e) => { await saveSetting('use3D', e.target.checked); show3D(e.target.checked); });
-  $('open-at-login').addEventListener('change', async (e) => { e.target.checked = Boolean(await stark.settings.setOpenAtLogin(e.target.checked)); });
-  $('stop-ringing').addEventListener('click', stopEverything);
-  $('files-on').addEventListener('change', async (e) => refreshFiles(await stark.files.enable(e.target.checked)));
-  $('files-choose').addEventListener('click', async () => refreshFiles(await stark.files.choose()));
-  $('files-remove').addEventListener('click', async () => refreshFiles(await stark.files.remove()));
-  $('routine-new').addEventListener('click', () => openEditor(null));
-  $('routine-cancel').addEventListener('click', () => { $('routine-editor').hidden = true; });
-  $('routine-editor').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const steps = $('routine-steps').value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-    const result = await stark.routines.save({ id: editing ? editing.id : '', name: $('routine-name').value, steps });
-    if (result.ok) {
-      $('routine-editor').hidden = true;
-      refreshRoutines();
-    } else {
-      $('routine-problems').replaceChildren(...result.problems.map((problem) => {
-        const li = document.createElement('li');
-        li.textContent = problem;
-        return li;
-      }));
-    }
-  });
-  if (synth) synth.addEventListener?.('voiceschanged', fillVoices);
+  stark.onStop(stopEverything);
+  if (stark.onRun) stark.onRun((text) => submit(text));
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') stopEverything();
-    else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') {
-      event.preventDefault();
-      talk();
-    }
+    else if (event.ctrlKey && event.key.toLowerCase() === 'l') { event.preventDefault(); talk(); }
+    else if (event.ctrlKey && event.key === '0') { event.preventDefault(); stark.showControl(); }
   });
 
-  stark.info().then((info) => {
-    voiceAvailable = info.voiceAvailable;
-    talkButton.title = voiceAvailable ? `Talk (or press ${info.shortcut} from any app)` : 'Voice input needs Windows';
-    showHint(voiceAvailable
-      ? `Press TALK, Ctrl+L, or ${info.shortcut} from any app. Press Esc to stop.`
-      : 'Voice input needs Windows. You can type commands below.', !voiceAvailable);
+  stark.info().then((data) => {
+    info = data;
+    talkButton.title = info.voiceAvailable ? `Talk (or press ${info.shortcut} from any app)` : (info.voiceProblem || 'Voice input isn’t available');
+    if (!info.voiceAvailable) showHint(info.voiceProblem || 'Voice input isn’t available. You can type commands.', true);
+    refreshModules();
   });
+  stark.chatGPT.info().then((data) => { chatGPT = data; refreshModules(); });
 
   reactor2d.start();
   loadSettings();
-  addMessage('assistant', 'STARK LAB online. Type a command below, or press TALK. Say “help” to see what I can do.');
+  addMessage('assistant', 'STARK LAB interface online. Ask me to open an app or a website, play something on YouTube or Netflix, or research a topic. Press Ctrl+L or the microphone button to talk.');
   setState('idle');
+  refreshTelemetry();
+  setTimeout(refreshTelemetry, 600);
 })();

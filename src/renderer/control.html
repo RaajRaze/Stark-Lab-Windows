@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STARK LAB Control</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="control.css">
+</head>
+<body class="control-window">
+  <div class="control">
+    <section class="hud">
+      <h2 class="hud-title">VOICE</h2>
+      <label class="switch"><input type="checkbox" id="speak"><span class="switch-track"></span><span>Speak replies aloud</span></label>
+      <label class="switch"><input type="checkbox" id="follow-up"><span class="switch-track"></span><span>Keep listening after a reply</span></label>
+      <p class="note">Speech is recognised on this PC by Whisper; nothing you say is sent anywhere. Ctrl+Alt+Space talks from any app. After you ask by voice and STARK asks something back, it listens for about 6 seconds.</p>
+      <label class="field">Voice <select id="voice"></select></label>
+      <label class="field">Speed <input type="range" id="rate" min="0.5" max="1.5" step="0.05"></label>
+      <label class="field">Pitch <input type="range" id="pitch" min="0.5" max="1.5" step="0.05"></label>
+      <div class="row">
+        <button class="hud-button small" id="voice-test" type="button">TEST</button>
+        <button class="hud-button small" id="voice-calm" type="button">CALM BRITISH</button>
+        <button class="hud-button small" id="voice-reset" type="button">RESET</button>
+      </div>
+    </section>
+
+    <section class="hud">
+      <h2 class="hud-title">AI ANSWERS</h2>
+      <p class="note" id="chatgpt-status">Not signed in.</p>
+      <div class="row" id="chatgpt-actions">
+        <button class="hud-button small" id="chatgpt-sign-in" type="button">CONTINUE WITH CHATGPT</button>
+        <button class="hud-button small" id="chatgpt-cancel" type="button" hidden>CANCEL</button>
+        <button class="hud-button small" id="chatgpt-sign-out" type="button" hidden>SIGN OUT</button>
+      </div>
+      <label class="field" id="chatgpt-model-row" hidden>Model <select id="chatgpt-model"></select></label>
+      <button class="link" id="chatgpt-usage" type="button" hidden>Manage usage</button>
+      <p class="note">Used only to sum up research, with your own ChatGPT plan: no API key and no cost beyond your plan. The pages’ text and your topic go to OpenAI. The sign-in is kept encrypted by Windows.</p>
+      <p class="note warn" id="chatgpt-problem" hidden></p>
+    </section>
+
+    <section class="hud">
+      <h2 class="hud-title">CLAP TO RETURN</h2>
+      <label class="switch"><input type="checkbox" id="clap"><span class="switch-track"></span><span>Return when I clap twice</span></label>
+      <label class="field">Sensitivity
+        <select id="clap-sensitivity"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+      <p class="note">Clap twice to bring STARK to the front. While this is on, the microphone stays open (Windows shows its microphone icon) except while STARK is in front, recording, locked or asleep. Sound stays on this PC. Claps made while typing or clicking are ignored.</p>
+    </section>
+
+    <section class="hud">
+      <h2 class="hud-title">DISPLAY</h2>
+      <label class="switch"><input type="checkbox" id="use-3d"><span class="switch-track"></span><span>3D reactor</span></label>
+      <p class="note">Drag the 3D reactor to turn it. It draws fewer frames when idle and stops when hidden. F11 is full screen.</p>
+    </section>
+
+    <section class="hud">
+      <h2 class="hud-title">STARTUP</h2>
+      <label class="switch"><input type="checkbox" id="open-at-login"><span class="switch-track"></span><span>Open STARK LAB when I sign in</span></label>
+      <p class="note">It starts quietly in the system tray. Closing the windows leaves it running; quit from its tray icon.</p>
+    </section>
+
+    <section class="hud">
+      <h2 class="hud-title">TIMERS AND ALARMS</h2>
+      <button class="hud-button small" id="stop-ringing" type="button" hidden>STOP RINGING</button>
+      <ul class="items" id="timer-list"></ul>
+      <p class="note" id="timer-note">None running. Say “set a timer for 10 minutes” or “wake me up at 7 am”.</p>
+    </section>
+
+    <section class="hud">
+      <h2 class="hud-title">FILES</h2>
+      <label class="switch"><input type="checkbox" id="files-on"><span class="switch-track"></span><span>Open files from one folder</span></label>
+      <p class="note" id="files-folder">No folder chosen yet.</p>
+      <div class="row">
+        <button class="hud-button small" id="files-choose" type="button">CHOOSE FOLDER</button>
+        <button class="hud-button small" id="files-remove" type="button">REMOVE</button>
+      </div>
+      <p class="note">Say “open file budget”. Only plain files inside this folder are opened, never programs, scripts or shortcuts.</p>
+    </section>
+
+    <section class="hud">
+      <h2 class="hud-title">ROUTINES</h2>
+      <ul class="items" id="routine-list"></ul>
+      <button class="hud-button small" id="routine-new" type="button">NEW ROUTINE</button>
+      <form class="editor" id="routine-editor" hidden>
+        <label class="field">Name <input type="text" id="routine-name" maxlength="40" placeholder="Study mode"></label>
+        <label class="field stack">Commands, one per line
+          <textarea id="routine-steps" rows="4" placeholder="set volume to 30&#10;open Notepad"></textarea></label>
+        <ul class="problems" id="routine-problems"></ul>
+        <div class="row">
+          <button class="hud-button small" type="submit">SAVE</button>
+          <button class="hud-button small" id="routine-cancel" type="button">CANCEL</button>
+        </div>
+      </form>
+      <p class="note">Say the routine's name, or “run” and its name, to run every command in order.</p>
+    </section>
+  </div>
+  <script src="control.js"></script>
+</body>
+</html>

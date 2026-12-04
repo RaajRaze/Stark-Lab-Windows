@@ -1,10 +1,11 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const os = require('node:os');
 const path = require('node:path');
 const {
   app, BrowserWindow, ipcMain, shell, globalShortcut, session, Tray, Menu, nativeImage, Notification, dialog,
-  powerMonitor, desktopCapturer, screen,
+  powerMonitor, desktopCapturer, screen, safeStorage,
 } = require('electron');
 
 const { createEngine } = require('../core/engine');
@@ -21,17 +22,28 @@ const { TimerStore } = require('./timerStore');
 const { FileFolder } = require('./fileFolder');
 const { windowsSystem, unavailableSystem } = require('./systemControl');
 const { Badge } = require('./badge');
+const { BrowserHelper, createBrowser } = require('./browser');
+const { ChatGPTAccount } = require('./chatgpt');
+const { allowMicrophone } = require('./permissions');
+const { Diary } = require('./log');
+const { createBrowserTasks, research } = require('../core/browser');
 
 const TALK_SHORTCUT = 'Control+Alt+Space';
 const APP_URL = `file://${path.join(__dirname, '..', 'renderer', 'index.html')}`;
+const CONTROL_URL = `file://${path.join(__dirname, '..', 'renderer', 'control.html')}`;
 const ICON = path.join(__dirname, '..', 'assets', 'icon.png');
 // Started by Windows at sign-in: stay out of the way until asked for.
 const QUIET_START = process.argv.includes('--hidden');
 
 let mainWindow = null;
+let controlWindow = null;
 let tray = null;
 let quitting = false;
-const voice = new VoiceInput();
+// A diary of steps, counts and seconds (never words), so testers can say where something stopped.
+let diary = null;
+const note = (area, message) => diary && diary.write(area, message);
+const voice = new VoiceInput({ log: note });
+const helper = new BrowserHelper();
 let cachedApps = null;
 let cachedAt = 0;
 
@@ -70,6 +82,24 @@ let badge;
 
 function send(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+}
+
+/** To both windows, for things either one shows. */
+function broadcast(channel, payload) {
+  for (const window of [mainWindow, controlWindow]) {
+    if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
+  }
+}
+
+/** The addresses the fixed browser commands may open: Netflix, YouTube, Google's search, and research results. */
+function mayOpenInBrowser(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (['www.netflix.com', 'www.youtube.com', 'www.google.com'].includes(host)) return true;
+    return research.isReadable(url);
+  } catch { return false; }
 }
 
 /** A timer or alarm is due: STARK says so, chimes (in the page), and Windows shows a notification. */
@@ -165,8 +195,74 @@ function createWindow() {
       new Notification({ title: 'STARK is still running', body: 'It’s in the system tray. Right-click its icon to quit.', icon: ICON }).show();
     }
   });
-  mainWindow.on('focus', () => badge.hide());
+  mainWindow.on('focus', () => { badge.hide(); send('stark:stage-front', true); });
+  mainWindow.on('blur', () => send('stark:stage-front', false));
+  mainWindow.on('hide', () => send('stark:stage-front', false));
   mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    if (input.control && input.key === '0') { event.preventDefault(); showControl(); }
+    if (input.key === 'F11') { event.preventDefault(); mainWindow.setFullScreen(!mainWindow.isFullScreen()); }
+  });
+}
+
+/** The control panel, in its own window as on the Mac. */
+function showControl() {
+  if (controlWindow && !controlWindow.isDestroyed()) {
+    if (controlWindow.isMinimized()) controlWindow.restore();
+    controlWindow.show();
+    controlWindow.focus();
+    return;
+  }
+  controlWindow = new BrowserWindow({
+    width: 420, height: 760, minWidth: 360, minHeight: 420, backgroundColor: '#020409', title: 'STARK LAB Control',
+    icon: ICON, autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false,
+    },
+  });
+  controlWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  controlWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  controlWindow.loadURL(CONTROL_URL);
+  controlWindow.on('closed', () => { controlWindow = null; });
+}
+
+/**
+ * Brings STARK forward after a double clap. Windows only lets a program take the front after it has
+ * used the keyboard, so the helper's usual way round that is tried first, then Electron's own.
+ */
+async function bringForward() {
+  showMain();
+  if (!mainWindow || mainWindow.isFocused()) return;
+  try {
+    const handle = mainWindow.getNativeWindowHandle();
+    const hwnd = handle.length >= 8 ? handle.readBigUInt64LE(0) : BigInt(handle.readUInt32LE(0));
+    if (helper.available) await helper.request('focus', { hwnd: Number(hwnd) });
+  } catch { /* fall through */ }
+  if (!mainWindow.isFocused()) {
+    mainWindow.setAlwaysOnTop(true);
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.setAlwaysOnTop(false);
+  }
+}
+
+// ---- Telemetry for the SYSTEM panel: whole-PC CPU load and memory, as on the Mac --------------
+
+let lastTicks = null;
+function telemetry() {
+  const cpus = os.cpus();
+  const ticks = cpus.reduce((sum, cpu) => {
+    const { user, nice, sys, idle, irq } = cpu.times;
+    return { busy: sum.busy + user + nice + sys + irq, total: sum.total + user + nice + sys + irq + idle };
+  }, { busy: 0, total: 0 });
+  let cpu = null;
+  if (lastTicks && ticks.total > lastTicks.total) cpu = (ticks.busy - lastTicks.busy) / (ticks.total - lastTicks.total);
+  lastTicks = ticks;
+  return {
+    cpu, memory: 1 - os.freemem() / os.totalmem(), totalMemory: os.totalmem(), uptime: os.uptime(),
+    onBattery: typeof powerMonitor.isOnBatteryPower === 'function' ? powerMonitor.isOnBatteryPower() : false,
+  };
 }
 
 function showMain() {
@@ -189,6 +285,7 @@ function createTray() {
   tray.setToolTip('STARK LAB');
   const menu = () => Menu.buildFromTemplate([
     { label: 'Show STARK', click: showMain },
+    { label: 'Control panel (Ctrl+0)', click: showControl },
     { label: 'Talk (Ctrl+Alt+Space)', click: talkFromAnywhere },
     { label: 'Stop', click: () => { timers.silence(); send('stark:stop'); } },
     { type: 'separator' },
@@ -210,9 +307,10 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     app.setAppUserModelId('com.starklab.windows'); // Needed for Windows notifications.
-    // The page may use no browser permissions (the microphone is read by the app itself, not the page).
-    session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+    allowMicrophone(session.defaultSession, () => mainWindow && mainWindow.webContents);
 
+    diary = new Diary(path.join(app.getPath('userData'), 'stark-log.txt'));
+    note('start', `STARK LAB ${app.getVersion()} on ${process.platform} ${os.release()}, voice ready: ${voice.available}, browser control: ${helper.available}`);
     store = new Store(path.join(app.getPath('userData'), 'stark-settings.json'), DEFAULTS);
     if (!store.get('routinesSeeded')) {
       store.set('routines', routineRules.STARTERS.map((routine) => ({ id: crypto.randomUUID(), ...routine })));
@@ -234,6 +332,17 @@ if (!gotLock) {
       ? windowsSystem({ capture: captureScreen, desktop: () => app.getPath('desktop') })
       : unavailableSystem();
 
+    const chatGPT = new ChatGPTAccount({
+      file: path.join(app.getPath('userData'), 'chatgpt.bin'), store, safeStorage,
+      openExternal: (url) => openUrl(url),
+      onChange: (info) => broadcast('stark:chatgpt', info),
+    });
+    if (chatGPT.signedIn) chatGPT.loadModels();
+    const media = createBrowserTasks({
+      browser: createBrowser({ helper, openExternal: (url) => shell.openExternal(url), allowed: mayOpenInBrowser, log: note }),
+      log: note,
+    });
+
     const engine = createEngine({
       apps: async () => installedApps(),
       openApp,
@@ -247,24 +356,48 @@ if (!gotLock) {
       files: { list: async () => files.list(), open: (entry) => files.open(entry) },
       system,
       routines: async () => routines.list(),
+      media: helper.available ? media : null,
+      canSummarise: async () => chatGPT.signedIn,
+      summarise: (topic, pages) => chatGPT.answer({
+        instructions: research.instructions(new Date()),
+        prompt: [`Topic: ${topic}`, ...pages.map((page, i) => `--- Page ${i + 1}, from ${page.site} ---\n${page.text.slice(0, research.CHARACTERS_PER_PAGE)}`)].join('\n\n'),
+      }),
     });
 
     badge = new Badge({ onOpen: showMain });
     registerIpc({
-      ipcMain, engine, voice, store, timers, files, routines, login,
-      info: () => ({ platform: process.platform, voiceAvailable: voice.available, shortcut: TALK_SHORTCUT, version: app.getVersion() }),
+      ipcMain, engine, voice, store, timers, files, routines, login, chatGPT,
+      info: () => ({
+        platform: process.platform, voiceAvailable: voice.available, voiceProblem: voice.problem, shortcut: TALK_SHORTCUT,
+        version: app.getVersion(), browserControl: helper.available,
+      }),
       onState: (update) => badge.update(update, appInFront()),
+      onSettingChanged: (key, value) => broadcast('stark:setting', { key, value }),
+      // A double clap counts only if no key or button was used at the same moment: Windows has no sound
+      // recogniser to tell claps from typing, as the Mac does.
+      onClap: () => {
+        const idle = powerMonitor.getSystemIdleTime();
+        note('clap', idle >= 1 ? 'double clap: bringing STARK forward' : 'double clap ignored: a key or button was just used');
+        if (idle >= 1) bringForward();
+      },
+      showControl,
+      telemetry,
+      openUsage: () => openUrl('https://chatgpt.com/settings/usage'),
+      runInMain: (message) => { showMain(); send('stark:run', message); },
     });
+    powerMonitor.on('lock-screen', () => send('stark:clap-pause', { reason: 'locked', on: true }));
+    powerMonitor.on('unlock-screen', () => send('stark:clap-pause', { reason: 'locked', on: false }));
+    powerMonitor.on('suspend', () => send('stark:clap-pause', { reason: 'asleep', on: true }));
     createWindow();
     createTray();
     timers.start();
-    powerMonitor.on('resume', () => timers.recheck());
+    powerMonitor.on('resume', () => { timers.recheck(); send('stark:clap-pause', { reason: 'asleep', on: false }); });
     try { globalShortcut.register(TALK_SHORTCUT, () => (appInFront() ? send('stark:talk') : talkFromAnywhere())); } catch { /* another app owns it */ }
     app.on('activate', showMain);
   });
 
   app.on('before-quit', () => { quitting = true; });
-  app.on('will-quit', () => { globalShortcut.unregisterAll(); voice.cancel(); });
+  app.on('will-quit', () => { globalShortcut.unregisterAll(); voice.cancel(); helper.stop(); });
   // Keep running in the tray when the window is closed.
   app.on('window-all-closed', () => { if (quitting) app.quit(); });
 }

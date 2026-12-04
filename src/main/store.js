@@ -46,6 +46,9 @@ const DEFAULTS = {
   filesEnabled: true,
   routines: [],
   timers: [],
+  clapEnabled: false,
+  clapSensitivity: 'medium',
+  chatGPTModel: '',
 };
 
 module.exports = { Store, DEFAULTS };

@@ -12,12 +12,18 @@ const SETTINGS = {
   voiceRate: (value) => typeof value === 'number' && value >= 0.5 && value <= 1.5,
   voicePitch: (value) => typeof value === 'number' && value >= 0.5 && value <= 1.5,
   voiceName: (value) => typeof value === 'string' && value.length <= 200,
+  clapEnabled: (value) => typeof value === 'boolean',
+  clapSensitivity: (value) => ['low', 'medium', 'high'].includes(value),
 };
 
 const STATES = new Set(['idle', 'listening', 'thinking', 'speaking']);
 const text = (value, limit) => (typeof value === 'string' ? value.slice(0, limit) : '');
 
-function registerIpc({ ipcMain, engine, voice, info, store = null, timers = null, files = null, routines = null, login = null, onState = () => {} }) {
+function registerIpc({
+  ipcMain, engine, voice, info, store = null, timers = null, files = null, routines = null, login = null, chatGPT = null,
+  onState = () => {}, onSettingChanged = () => {}, onClap = () => {}, showControl = () => {}, telemetry = () => ({}),
+  openUsage = () => {}, runInMain = () => {},
+}) {
   ipcMain.handle('stark:ask', async (_event, message) => {
     try {
       return await engine.reply(text(message, 500));
@@ -26,13 +32,19 @@ function registerIpc({ ipcMain, engine, voice, info, store = null, timers = null
     }
   });
 
-  ipcMain.handle('stark:listen', async (_event, options) => {
+  // A recording made by the page, as a WAV file's bytes, for Whisper to read.
+  ipcMain.handle('stark:transcribe', async (_event, recording) => {
+    if (!(recording instanceof ArrayBuffer) && !ArrayBuffer.isView(recording)) return { error: 'That recording couldn’t be read.' };
     try {
-      return { text: await voice.listen({ followUp: Boolean(options && options.followUp) }) };
+      return { text: await voice.transcribe(recording) };
     } catch (error) {
       return { error: error.message };
     }
   });
+  ipcMain.on('stark:clap', () => onClap());
+  ipcMain.handle('stark:control:show', () => showControl());
+  ipcMain.handle('stark:run', (_event, message) => runInMain(text(message, 500)));
+  ipcMain.handle('stark:telemetry', () => telemetry());
   ipcMain.handle('stark:cancel-listening', () => voice.cancel());
   ipcMain.handle('stark:info', () => info());
 
@@ -55,6 +67,7 @@ function registerIpc({ ipcMain, engine, voice, info, store = null, timers = null
     ipcMain.handle('stark:settings:set', (_event, key, value) => {
       if (!Object.hasOwn(SETTINGS, key) || !SETTINGS[key](value)) return false;
       store.set(key, value);
+      onSettingChanged(key, value);
       return true;
     });
   }
@@ -71,6 +84,14 @@ function registerIpc({ ipcMain, engine, voice, info, store = null, timers = null
     ipcMain.handle('stark:files:choose', () => files.choose());
     ipcMain.handle('stark:files:remove', () => { files.setFolder(null); return files.info(); });
     ipcMain.handle('stark:files:enable', (_event, on) => { files.setEnabled(Boolean(on)); return files.info(); });
+  }
+  if (chatGPT) {
+    ipcMain.handle('stark:chatgpt:info', () => chatGPT.info());
+    ipcMain.handle('stark:chatgpt:sign-in', () => chatGPT.signIn());
+    ipcMain.handle('stark:chatgpt:cancel', () => { chatGPT.cancelSignIn(); return chatGPT.info(); });
+    ipcMain.handle('stark:chatgpt:sign-out', () => chatGPT.signOut());
+    ipcMain.handle('stark:chatgpt:model', (_event, id) => chatGPT.chooseModel(text(id, 100)));
+    ipcMain.handle('stark:chatgpt:usage', () => openUsage());
   }
   if (routines) {
     ipcMain.handle('stark:routines:list', () => routines.list());

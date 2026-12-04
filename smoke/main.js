@@ -20,12 +20,30 @@ const { TimerStore } = require('../src/main/timerStore');
 const { FileFolder } = require('../src/main/fileFolder');
 const { unavailableSystem } = require('../src/main/systemControl');
 const { Badge } = require('../src/main/badge');
+const { createBrowserTasks } = require('../src/core/browser');
 
 const OUT = process.env.SMOKE_OUT || path.join(__dirname, '..', 'smoke-out');
 const TEMP = fs.mkdtempSync(path.join(os.tmpdir(), 'stark-smoke-'));
 const opened = { apps: [], urls: [], files: [] };
 const apps = [{ name: 'Notepad' }, { name: 'Calculator' }, { name: 'Microsoft Word' }, { name: 'Microsoft Edge' }];
-const voice = { available: false, listen: async () => { throw new Error('Voice input needs Windows. You can type instead.'); }, cancel() {} };
+const voice = { available: false, transcribe: async () => { throw new Error('Voice input needs Windows. You can type instead.'); }, cancel() {} };
+
+/** A pretend browser on YouTube's results, so the fixed YouTube steps can be seen end to end. */
+function pretendBrowser() {
+  let address = '';
+  return {
+    open: async (url) => { opened.urls.push(url); address = url; return true; },
+    front: async () => ({ isDefault: true }),
+    address: async () => address,
+    links: async () => (address.includes('youtube')
+      ? [{ name: 'Lo-fi beats to study to', url: 'https://www.youtube.com/watch?v=abc&pp=ygUFbG9maQ%3D%3D' }]
+      : ['bees.org', 'pollinators.net', 'wildlife.org', 'gardens.com', 'farming.org', 'insects.edu'].map((site) => ({ name: site, url: `https://www.${site}/bees` }))),
+    find: async () => (address.includes('/watch') ? [{ name: 'Pause (k)', kind: 'button' }] : []),
+    invoke: async ({ url }) => { address = url; return true; },
+    text: async () => 'Bees pollinate flowers. '.repeat(40),
+    search: async () => { address = 'https://www.bing.com/search?q=bees'; return true; },
+  };
+}
 
 const results = [];
 const check = (name, ok, detail = '') => results.push({ name, ok: Boolean(ok), detail });
@@ -67,15 +85,27 @@ app.whenReady().then(async () => {
     files: { list: async () => files.list(), open: (entry) => files.open(entry) },
     system: unavailableSystem(),
     routines: async () => routines.list(),
+    media: createBrowserTasks({ browser: pretendBrowser(), pause: 10 }),
+    canSummarise: async () => true,
+    summarise: async () => 'Bees are important pollinators.',
   });
 
   const badge = new Badge({ onOpen: () => {} });
   let lastState = null;
   registerIpc({
     ipcMain, engine, voice, store, timers, files, routines, login,
-    info: () => ({ platform: 'test', voiceAvailable: false, shortcut: 'Ctrl+Alt+Space', version: 'smoke' }),
+    chatGPT: {
+      info: () => ({ signedIn: true, email: 'someone@example.com', models: [{ id: 'small', name: 'Small' }], model: 'small', problem: null }),
+      signIn: () => ({}), cancelSignIn: () => {}, signOut: () => ({}), chooseModel: () => ({}),
+    },
+    info: () => ({ platform: 'test', voiceAvailable: false, voiceProblem: 'Voice input needs Windows. You can type instead.', shortcut: 'Ctrl+Alt+Space', version: 'smoke', browserControl: true }),
     onState: (update) => { lastState = update; },
+    telemetry: () => ({ cpu: 0.42, memory: 0.61, totalMemory: 16 * 1073741824, uptime: 93784, onBattery: false }),
+    onSettingChanged: (key, value) => { for (const w of [win, control]) if (w && !w.isDestroyed()) w.webContents.send('stark:setting', { key, value }); },
+    showControl: () => {},
+    runInMain: (text) => win.webContents.send('stark:run', text),
   });
+  let control = null;
   timers.start();
 
   win = new BrowserWindow({
@@ -97,7 +127,7 @@ app.whenReady().then(async () => {
 
   // ---- The page and its safety ----
   const bridge = await js('Object.keys(window.stark).sort().join()');
-  check('the bridge has only the expected doors', bridge === 'ask,cancelListening,files,info,listen,onAlert,onSilenced,onStop,onTalk,reportState,routines,settings,timers', bridge);
+  check('the bridge has only the expected doors', bridge === 'ask,cancelListening,chatGPT,clap,files,info,onAlert,onClapPause,onRun,onSetting,onSilenced,onStageFront,onStop,onTalk,reportState,routines,run,settings,showControl,telemetry,timers,transcribe', bridge);
   check('page cannot reach Node', await js(`typeof require === 'undefined' && typeof process === 'undefined'`));
   check('not in demo mode', (await js(`document.getElementById('demo-tag').hidden`)) === true);
 
@@ -132,41 +162,61 @@ app.whenReady().then(async () => {
   await say('set an alarm for 7 am');
   check('sets an alarm', (await lastReply()).startsWith('Alarm set for 7:00 am'), await lastReply());
 
-  // ---- The control panel ----
-  await click('tab-control');
-  await sleep(500);
-  check('nothing offers to stop ringing when nothing rings', await js(`getComputedStyle(document.getElementById('stop-ringing')).display === 'none'`));
-  check('the control tab shows the controls', await js(`!document.getElementById('view-control').hidden && document.getElementById('view-conversation').hidden`));
-  check('the alarm is listed with a cancel button', (await js(`document.getElementById('timer-list').textContent`)).includes('alarm'));
-  await js(`document.querySelector('#timer-list button').click()`);
+  // ---- New commands, through the fixed browser steps ----
+  await say('play lo-fi beats on YouTube');
+  check('plays a YouTube search result', (await lastReply()) === 'Playing “Lo-fi beats to study to” on YouTube.', await lastReply());
+  await say('research bees');
+  const researched = await lastReply();
+  check('research shows the summary with its source', researched.startsWith('Bees are important pollinators. Sources:'), researched);
+  check('the summary is tagged as ChatGPT’s', (await js(`[...document.querySelectorAll('.msg.assistant .who')].at(-1).textContent`)).includes('CHATGPT'));
+  check('research opened at most five tabs, the search included', opened.urls.filter((u) => !u.includes('youtube')).length <= 4);
+  await say('tell me what you found');
+  check('the findings are given when asked', (await lastReply()) === researched, await lastReply());
+
+  // ---- The control panel, in its own window ----
+  control = new BrowserWindow({
+    width: 420, height: 1600, show: false, backgroundColor: '#020409',
+    webPreferences: { preload: path.join(__dirname, '../src/main/preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  control.webContents.on('console-message', (event) => { if (event.level === 'warning' || event.level === 'error') problems.push(`control: ${event.message}`); });
+  await control.loadFile(path.join(__dirname, '../src/renderer/control.html'));
+  await sleep(800);
+  const cjs = (code) => control.webContents.executeJavaScript(code);
+  const cclick = (id) => cjs(`document.getElementById(${JSON.stringify(id)}).click()`);
+  check('nothing offers to stop ringing when nothing rings', await cjs(`getComputedStyle(document.getElementById('stop-ringing')).display === 'none'`));
+  check('the alarm is listed with a cancel button', (await cjs(`document.getElementById('timer-list').textContent`)).includes('alarm'));
+  await cjs(`document.querySelector('#timer-list button').click()`);
   await sleep(300);
   check('cancelling from the list works', timers.list().length === 0);
 
-  await js(`(() => { const s = document.getElementById('follow-up'); s.checked = false; s.dispatchEvent(new Event('change')); })()`);
+  await cjs(`(() => { const s = document.getElementById('follow-up'); s.checked = false; s.dispatchEvent(new Event('change')); })()`);
   await sleep(200);
   check('a setting is saved to the settings file', new Store(path.join(TEMP, 'settings.json'), DEFAULTS).get('followUp') === false);
 
-  await click('files-choose');
+  await cclick('files-choose');
   await sleep(300);
-  const shown = await js(`document.getElementById('files-folder').textContent`);
+  const shown = await cjs(`document.getElementById('files-folder').textContent`);
   check('choosing a folder shows only its safe files', shown.includes('(2 files)'), shown);
 
-  await click('routine-new');
-  await js(`document.getElementById('routine-name').value = 'lock the screen'; document.getElementById('routine-steps').value = 'open photoshop';`);
-  await js(`document.getElementById('routine-editor').requestSubmit()`);
+  await cclick('routine-new');
+  await cjs(`document.getElementById('routine-name').value = 'lock the screen'; document.getElementById('routine-steps').value = 'open photoshop';`);
+  await cjs(`document.getElementById('routine-editor').requestSubmit()`);
   await sleep(300);
-  const listed = await js(`document.getElementById('routine-problems').textContent`);
+  const listed = await cjs(`document.getElementById('routine-problems').textContent`);
   check('a bad routine is explained, not saved', listed.includes('clashes with a command') && listed.includes('no installed app'), listed);
-  await js(`document.getElementById('routine-name').value = 'Morning'; document.getElementById('routine-steps').value = 'open notepad\\nset a timer for 5 minutes';`);
-  await js(`document.getElementById('routine-editor').requestSubmit()`);
+  await cjs(`document.getElementById('routine-name').value = 'Morning'; document.getElementById('routine-steps').value = 'open notepad\\nset a timer for 5 minutes';`);
+  await cjs(`document.getElementById('routine-editor').requestSubmit()`);
   await sleep(300);
-  check('a good routine is saved and listed', (await js(`document.getElementById('routine-list').textContent`)).includes('Morning (2 commands)'));
+  check('a good routine is saved and listed', (await cjs(`document.getElementById('routine-list').textContent`)).includes('Morning (2 commands)'));
+  check('the control panel has the AI answers and clap sections', await cjs(`!!document.getElementById('chatgpt-sign-in') && !!document.getElementById('clap')`));
 
-  fs.writeFileSync(path.join(OUT, 'control.png'), (await win.webContents.capturePage()).toPNG());
-  await click('use-3d');
-  await sleep(300);
-  check('the 3D switch goes back to the flat reactor', await js(`document.getElementById('reactor').hidden && !document.getElementById('reactor2d').hidden`));
-  await click('tab-conversation');
+  fs.writeFileSync(path.join(OUT, 'control.png'), (await control.webContents.capturePage()).toPNG());
+  await cclick('use-3d');
+  await sleep(500);
+  check('the 3D switch in the control window reaches the main window', await js(`document.getElementById('reactor').hidden && !document.getElementById('reactor2d').hidden`));
+  await cjs(`document.querySelector('#routine-list button').click()`);
+  await sleep(600);
+  check('RUN in the control window runs the routine in the main window', (await lastReply()).startsWith('Morning:'), await lastReply());
 
   // ---- Files and routines by voice ----
   await say('open file chemistry texbook');
@@ -189,10 +239,15 @@ app.whenReady().then(async () => {
   badge.update({ state: 'thinking', reply: '', transcript: '', followUp: false }, true);
   check('the badge hides while STARK is in front', !badge.window.isVisible());
 
-  // ---- Layout ----
+  // ---- Layout, and the credit line ----
+  const credit = await js(`(() => { const r = document.querySelector('.credit').getBoundingClientRect(); return { size: parseFloat(getComputedStyle(document.querySelector('.credit')).fontSize), left: r.left, bottom: innerHeight - r.bottom, text: document.querySelector('.credit').textContent }; })()`);
+  check('the credit line is bottom left, 18 px (the Mac uses 13)', credit.text === 'Made by Raaj Penwala' && credit.size >= 18 && credit.left < 40 && credit.bottom < 30, JSON.stringify(credit));
+  await sleep(2200);
+  check('the SYSTEM panel shows live readings', (await js(`document.getElementById('cpu-value').textContent`)) === '42%');
+  check('the MODULES panel lists the modules', (await js(`document.getElementById('modules').children.length`)) === 7);
   const offScreen = () => js(`(() => {
     const bad = [];
-    for (const id of ['talk', 'hint', 'input', 'state-label', 'tab-control']) {
+    for (const id of ['talk', 'hint', 'input', 'state-label']) {
       const r = document.getElementById(id).getBoundingClientRect();
       if (r.bottom > innerHeight + 1 || r.right > innerWidth + 1 || r.top < -1) bad.push(id);
     }
@@ -202,8 +257,8 @@ app.whenReady().then(async () => {
   win.setContentSize(760, 520);
   await sleep(400);
   check('all controls fit in the smallest window', (await offScreen()) === '', await offScreen());
-  win.setContentSize(1180, 728);
-  await sleep(300);
+  win.setContentSize(1400, 880);
+  await sleep(500);
   check('no errors in the page console', problems.length === 0, problems.join(' | '));
   fs.writeFileSync(path.join(OUT, 'window.png'), (await win.webContents.capturePage()).toPNG());
 

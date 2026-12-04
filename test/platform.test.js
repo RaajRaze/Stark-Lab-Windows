@@ -6,7 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { walk, BUILT_IN } = require('../src/main/apps');
-const { VoiceInput, SCRIPT, friendly } = require('../src/main/voice');
+const { VoiceInput } = require('../src/main/voice');
+const { friendlyError } = require('../src/core/speech');
 const { registerIpc } = require('../src/main/ipc');
 const { match } = require('../src/core/matcher');
 
@@ -71,39 +72,31 @@ test('built-in Windows apps are fixed targets, and no shell or script host is am
   assert.ok(!/powershell|command prompt|cmd|terminal|registry|regedit/.test(names));
 });
 
-test('the speech script is fixed text with nothing the user says in it', () => {
-  assert.ok(!SCRIPT.includes('${'), 'no template placeholders');
-  assert.ok(SCRIPT.includes('System.Speech.Recognition.SpeechRecognitionEngine'));
-  assert.ok(SCRIPT.includes('DictationGrammar'));
-  // It is passed to PowerShell encoded, so it must survive that round trip exactly.
-  const encoded = Buffer.from(SCRIPT, 'utf16le').toString('base64');
-  assert.equal(Buffer.from(encoded, 'base64').toString('utf16le'), SCRIPT);
-});
-
 test('voice errors are explained in plain words', () => {
-  assert.match(friendly('SetInputToDefaultAudioDevice: No audio input device'), /microphone/i);
-  assert.match(friendly('Exception: no recognizer installed for culture'), /Time & language/);
-  assert.match(friendly('something odd'), /type instead/);
+  assert.match(friendlyError('error: failed to load model'), /Reinstall/);
+  assert.match(friendlyError('The code execution cannot proceed because VCRUNTIME140.dll was not found'), /Windows component/);
+  assert.match(friendlyError('something odd'), /type instead/);
 });
 
 test('voice input says clearly that it needs Windows when run elsewhere', async () => {
   const voice = new VoiceInput();
   if (process.platform === 'win32') return;
   assert.equal(voice.available, false);
-  await assert.rejects(voice.listen(), /needs Windows/);
+  await assert.rejects(voice.transcribe(Buffer.alloc(100)), /needs Windows/);
   assert.doesNotThrow(() => voice.cancel());
 });
 
-test('the bridge answers asks, listens and info, and survives a failing engine', async () => {
+test('the bridge answers asks, recordings and info, and survives a failing engine', async () => {
   const handlers = new Map();
   const ipcMain = { handle: (name, fn) => handlers.set(name, fn), on: (name, fn) => handlers.set(name, fn) };
   const engine = { reply: async (text) => { if (text === 'boom') throw new Error('broken'); return { text: `ok ${text}` }; } };
-  const voice = { available: true, listen: async () => 'hello', cancel() {} };
+  const voice = { available: true, transcribe: async () => 'hello', cancel() {} };
   registerIpc({ ipcMain, engine, voice, info: () => ({ platform: 'test' }) });
 
   assert.deepEqual(await handlers.get('stark:ask')({}, 'hi'), { text: 'ok hi' });
   assert.equal((await handlers.get('stark:ask')({}, 'boom')).failed, true);
   assert.equal((await handlers.get('stark:ask')({}, 'x'.repeat(5000))).text.length, 3 + 500);
-  assert.deepEqual(await handlers.get('stark:listen')({}), { text: 'hello' });
+  assert.deepEqual(await handlers.get('stark:transcribe')({}, new ArrayBuffer(64)), { text: 'hello' });
+  assert.match((await handlers.get('stark:transcribe')({}, 'not a recording')).error, /couldn’t be read/);
   assert.deepEqual(await handlers.get('stark:info')({}), { platform: 'test' });
 });
